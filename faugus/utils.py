@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from faugus.path_manager import FAUGUS_PNG_RASTER, PathManager, GAMES_JSON, PRESETS_FILE, COMPATIBILITY_DIRS, FAUGUS_LAUNCHER_STATE_DIR, PROTON_CACHYOS, MANGOHUD_DIR, GAMEMODERUN, ICONS_DIR, COVERS_DIR, FILECHOOSER_FOLDERS_FILE, CONFIG_FILE_DIR
+from faugus.path_manager import FAUGUS_PNG_RASTER, PRODUCT_NAME, PathManager, GAMES_JSON, PRESETS_FILE, COMPATIBILITY_DIRS, FAUGUS_LAUNCHER_STATE_DIR, PROTON_CACHYOS, MANGOHUD_DIR, GAMEMODERUN, ICONS_DIR, COVERS_DIR, FILECHOOSER_FOLDERS_FILE, CONFIG_FILE_DIR, COLLECTIONS_FILE
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, Pango, GObject, Adw
 from faugus.core import umu_game_id, game_wm_class, stop_request_path, kill_by_faugusid, ensure_parent_dir, atomic_write, load_json_file, save_json_file, build_lossless_env, expand_path, resolve_protonpath, resolve_game_runner, get_gpus, scan_gpus, get_steamgriddb_session, fetch_steamgriddb_candidates, load_json_file_or_none, version_key, latest_installed_umu_proton, update_games_json
 
@@ -1462,7 +1462,7 @@ def is_valid_image(file_path):
 
 
 def show_message_dialog(text1, text2="", parent=None, confirm_label=None, cancel_label=None, callback=None, modal=True):
-    dialog = Gtk.Dialog(title="Faugus", transient_for=parent)
+    dialog = Gtk.Dialog(title=PRODUCT_NAME, transient_for=parent)
     apply_titlebar_preference(dialog)
     hide_dialog_action_area(dialog)
     dialog.set_modal(modal)
@@ -1871,6 +1871,8 @@ GAME_FIELDS = [
     "steamgriddb_id", "pre_launch", "post_launch",
     "steam_user", "disable_umu", "runtime", "last_played", "discord_rpc",
     "wayland", "wow64", "gpu",
+    "source", "source_id", "source_fingerprint", "launch_uri", "imported_at",
+    "favorite", "tags", "notes", "rating", "performance_preset",
 ]
 
 
@@ -1896,7 +1898,8 @@ def game_to_save_dict(game, hidden=None):
 def prepare_game_kwargs(data):
     defaults = {f: "" for f in GAME_FIELDS}
     defaults.update({"playtime": 0, "hidden": False, "no_sleep": False,
-                     "category": False})
+                     "category": False, "favorite": False, "tags": [], "notes": "",
+                     "rating": 0})
     return {f: data.get(f, defaults[f]) for f in GAME_FIELDS}
 
 
@@ -3077,7 +3080,7 @@ class FaugusSplash(HiDpiMixin):
         load_frame_css()
 
         self.pulse_source = None
-        self.window = Gtk.Window(title="Faugus")
+        self.window = Gtk.Window(title=PRODUCT_NAME)
         self.window.set_decorated(False)
         self.window.set_resizable(False)
         self.window.set_default_size(280, 10)
@@ -3158,7 +3161,7 @@ class FaugusDonate(HiDpiMixin):
         load_frame_css()
         self.loop = GLib.MainLoop()
 
-        dialog = self.dialog = Gtk.Dialog(title="Faugus")
+        dialog = self.dialog = Gtk.Dialog(title=PRODUCT_NAME)
         dialog.set_default_size(10, 10)
         hide_dialog_action_area(dialog)
         dialog.set_decorated(False)
@@ -3198,7 +3201,7 @@ class FaugusDonate(HiDpiMixin):
         texture = self.new_texture_from_image(FAUGUS_PNG_RASTER, 75, 75)
         image = new_icon(texture)
 
-        label = Gtk.Label(label=_("Are you enjoying Faugus?"))
+        label = Gtk.Label(label=_(f"Are you enjoying {PRODUCT_NAME}?"))
         label.set_halign(Gtk.Align.CENTER)
 
         label2 = Gtk.Label(

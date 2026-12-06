@@ -1,11 +1,18 @@
-# Faugus
+# Larp Launcher
 A simple and lightweight app for running Windows games using [UMU-Launcher](https://github.com/Open-Wine-Components/umu-launcher)
 
-### Support the project
-<a href='https://ko-fi.com/K3K210EMDU' target='_blank'><img src="https://github.com/Faugus/faugus-launcher/blob/main/assets/ko-fi.png" width="155" height="35"/></a>&nbsp;&nbsp;
-<a href='https://www.paypal.com/donate/?business=57PP9DVD3VWAN&no_recurring=0&currency_code=USD' target='_blank'><img src="https://github.com/Faugus/faugus-launcher/blob/main/assets/paypal.png" width="155" height="35"/></a>
+Contributions and bug reports are welcome through the public GitHub repository.
 
 # Installation
+
+## Larp Launcher distribution
+
+The project keeps the upstream-compatible `faugus-launcher` application ID and
+runtime paths so existing installations can migrate safely. Release automation
+builds an AppImage and native packages from tagged releases. The Arch package
+metadata is ready for a future `larp-launcher` AUR package; Flatpak publication
+can follow once the public repository has a release and a Flathub submission.
+
 ## Arch-based distributions (AUR)
 ```
 yay -S --noconfirm faugus-launcher
@@ -31,7 +38,7 @@ sudo dpkg --add-architecture i386
 sudo apt update
 sudo apt install -y wget
 mkdir -p ~/faugus-launcher
-wget -P ~/faugus-launcher https://github.com/Faugus/faugus-launcher/releases/download/2.6.1/faugus-launcher_2.6.1-1_all.deb
+wget -P ~/faugus-launcher https://github.com/scriptotaku/larp-launcher/releases/download/2.6.1/faugus-launcher_2.6.1-1_all.deb
 sudo apt install -y ~/faugus-launcher/*.deb
 sudo rm -r ~/faugus-launcher
 ```
@@ -51,14 +58,14 @@ flatpak install org.freedesktop.Platform.VulkanLayer.MangoHud/x86_64/26.08
 ```
 ### Important permissions:
 ```
-# Allow Faugus Launcher to detect Steam users and games
+# Allow Larp Launcher to detect Steam users and games
 sudo flatpak override io.github.Faugus.faugus-launcher --filesystem=~/.var/app/com.valvesoftware.Steam/
 sudo flatpak override io.github.Faugus.faugus-launcher --talk-name=org.freedesktop.Flatpak
 
-# Allow Steam to run Faugus Launcher shortcuts
+# Allow Steam to run Larp Launcher shortcuts
 sudo flatpak override com.valvesoftware.Steam --talk-name=org.freedesktop.Flatpak
 
-# Allow Steam to see Faugus Launcher games icons
+# Allow Steam to see Larp Launcher game icons
 sudo flatpak override com.valvesoftware.Steam --filesystem=~/.var/app/io.github.Faugus.faugus-launcher/config/faugus-launcher/
 sudo flatpak override com.valvesoftware.Steam --filesystem=~/.config/faugus-launcher/
 ```
@@ -108,7 +115,7 @@ Native only.
 ```
 
 ### GitHub API limit
-The Proton Manager and the "Latest" runners look up releases through the GitHub API, which allows 60 requests an hour without a token. Set `GITHUB_TOKEN` in the environment Faugus starts with (not in Global Environment Variables) to a GitHub access token to raise this to 5,000 an hour. A fine-grained token with no permissions is enough.
+The Proton Manager and the "Latest" runners look up releases through the GitHub API, which allows 60 requests an hour without a token. Set `GITHUB_TOKEN` in the environment Larp Launcher starts with (not in Global Environment Variables) to a GitHub access token to raise this to 5,000 an hour. A fine-grained token with no permissions is enough.
 
 ### Gamepad mapping
 | Action        | Playstation | Xbox     |

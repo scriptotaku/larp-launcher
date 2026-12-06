@@ -10,7 +10,7 @@ import urllib.parse
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
-from faugus.path_manager import COMPATIBILITY_DIRS, COVERS_DIR, FAUGUS_LAUNCHER_STATE_DIR, GAMES_JSON, ICONS_DIR, PROTON_CACHYOS
+from faugus.path_manager import COMPATIBILITY_DIRS, COVERS_DIR, FAUGUS_LAUNCHER_STATE_DIR, GAMES_JSON, ICONS_DIR, PROTON_CACHYOS, PRODUCT_NAME
 
 
 def github_api_headers(url):
@@ -256,7 +256,7 @@ def load_json_file_or_none(filepath):
     except FileNotFoundError:
         return []
     except (json.JSONDecodeError, OSError) as e:
-        print(f"Faugus Launcher: refusing to touch {filepath}, failed to read it ({e})")
+        print(f"{PRODUCT_NAME}: refusing to touch {filepath}, failed to read it ({e})")
         return None
 
 

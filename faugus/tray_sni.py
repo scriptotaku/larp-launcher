@@ -1,7 +1,7 @@
 import json
 
 from gi.repository import Gio, GLib
-from faugus.path_manager import APP_ID, FAUGUS_MONO_ICON, FAUGUS_PNG, GAMES_JSON
+from faugus.path_manager import APP_ID, FAUGUS_MONO_ICON, FAUGUS_PNG, GAMES_JSON, PRODUCT_NAME
 from faugus.language_config import setup_gettext
 
 _ = setup_gettext('faugus-launcher')
@@ -221,7 +221,7 @@ class TrayIcon:
         if prop_name == "Id":
             return GLib.Variant("s", "faugus-launcher")
         if prop_name == "Title":
-            return GLib.Variant("s", "Faugus")
+            return GLib.Variant("s", PRODUCT_NAME)
         if prop_name == "Status":
             return GLib.Variant("s", "Active")
         if prop_name == "WindowId":
@@ -236,7 +236,7 @@ class TrayIcon:
         if prop_name == "Menu":
             return GLib.Variant("o", MENU_PATH)
         if prop_name == "ToolTip":
-            return GLib.Variant("(sa(iiay)ss)", ("", [], "Faugus", ""))
+            return GLib.Variant("(sa(iiay)ss)", ("", [], PRODUCT_NAME, ""))
         return None
 
     def on_item_method_call(self, connection, sender, path, interface, method, params, invocation):
@@ -261,7 +261,7 @@ class TrayIcon:
         if items:
             items.append({"id": self.SEPARATOR_ID, "separator": True})
 
-        items.append({"id": self.OPEN_ID, "label": _("Open Faugus"), "action": self.on_present})
+        items.append({"id": self.OPEN_ID, "label": _(f"Open {PRODUCT_NAME}"), "action": self.on_present})
         items.append({"id": self.QUIT_ID, "label": _("Quit"), "action": self.on_quit})
 
         self.menu_items = items

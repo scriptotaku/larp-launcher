@@ -4,8 +4,8 @@ Release:        1%{?dist}
 Summary:        A simple and lightweight app for running Windows games using UMU-Launcher
 
 License:        MIT
-URL:            https://github.com/Faugus/faugus-launcher
-Source0:        https://github.com/Faugus/faugus-launcher/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz
+URL:            https://github.com/scriptotaku/larp-launcher
+Source0:        https://github.com/scriptotaku/larp-launcher/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz
 
 BuildArch:      noarch
 BuildRequires:  meson gtk-update-icon-cache python3-devel gettext

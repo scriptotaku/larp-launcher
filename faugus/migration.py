@@ -7,7 +7,7 @@ from pathlib import Path
 
 import vdf
 
-from faugus.path_manager import PathManager, IS_FLATPAK, APP_ID, APP_DIR, DESKTOP_DIR, ICONS_DIR, SHORTCUT_ICONS_DIR, COVERS_DIR, BANNERS_DIR, GAMES_JSON, CONFIG_FILE_DIR, ENVAR_DIR, FILECHOOSER_FOLDERS_FILE, FAUGUS_LAUNCHER_DIR, FAUGUS_LAUNCHER_SHARE_DIR, FAUGUS_LAUNCHER_STATE_DIR
+from faugus.path_manager import PathManager, PRODUCT_NAME, IS_FLATPAK, APP_ID, APP_DIR, DESKTOP_DIR, ICONS_DIR, SHORTCUT_ICONS_DIR, COVERS_DIR, BANNERS_DIR, GAMES_JSON, CONFIG_FILE_DIR, ENVAR_DIR, FILECHOOSER_FOLDERS_FILE, FAUGUS_LAUNCHER_DIR, FAUGUS_LAUNCHER_SHARE_DIR, FAUGUS_LAUNCHER_STATE_DIR
 
 _LEGACY_ICON_BASES = (
     PathManager.user_config('faugus-launcher/icons'),
@@ -406,7 +406,7 @@ def _prompt_backup_destination():
     result = {"path": None}
     loop = GLib.MainLoop()
 
-    dialog = Gtk.Dialog(title="Faugus")
+    dialog = Gtk.Dialog(title=PRODUCT_NAME)
     hide_dialog_action_area(dialog)
     dialog.set_modal(True)
     dialog.set_resizable(False)

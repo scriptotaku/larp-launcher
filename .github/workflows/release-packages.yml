@@ -1,5 +1,5 @@
 name: Build and publish release packages
-run-name: Faugus ${{ github.event.release.tag_name || (inputs.from_git && 'git build') || inputs.tag }}
+run-name: Larp Launcher ${{ github.event.release.tag_name || (inputs.from_git && 'git build') || inputs.tag }}
 
 on:
   release:
@@ -91,14 +91,14 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: appimage
-          path: packaging/appimage/Faugus-*.AppImage
+          path: packaging/appimage/Larp-Launcher-*.AppImage
 
       - name: Upload to release
         if: env.RELEASE_ID != ''
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          FILE=$(ls packaging/appimage/Faugus-*.AppImage)
+          FILE=$(ls packaging/appimage/Larp-Launcher-*.AppImage)
           NAME=$(basename "$FILE")
           for attempt in 1 2 3; do
             ASSET_ID=$(curl -sS -H "Authorization: token $GITHUB_TOKEN" \
@@ -174,9 +174,9 @@ jobs:
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
           chmod 600 ~/.ssh/aur
           export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-          git config --global user.name "Faugus"
-          git config --global user.email "felix.ribeiro@live.com"
-          git clone ssh://aur@aur.archlinux.org/faugus-launcher.git /tmp/aur-repo
+          git config --global user.name "scriptotaku"
+          git config --global user.email "184863686+scriptotaku@users.noreply.github.com"
+          git clone ssh://aur@aur.archlinux.org/larp-launcher.git /tmp/aur-repo
           cp /build/PKGBUILD /build/.SRCINFO /tmp/aur-repo/
           cd /tmp/aur-repo
           git add PKGBUILD .SRCINFO
@@ -245,7 +245,7 @@ jobs:
             cp "$SOURCE_TARBALL" "${BUILD_DIR}/${PACKAGE_NAME}.tar.gz"
           else
             wget -q -O "${BUILD_DIR}/${PACKAGE_NAME}.tar.gz" \
-              "https://github.com/Faugus/${PACKAGE_NAME}/archive/refs/tags/${TAG}.tar.gz"
+              "https://github.com/scriptotaku/larp-launcher/archive/refs/tags/${TAG}.tar.gz"
           fi
           tar -xzf "${BUILD_DIR}/${PACKAGE_NAME}.tar.gz" -C "${BUILD_DIR}"
           cd "${BUILD_DIR}/${PACKAGE_NAME}-${TAG}"
@@ -262,9 +262,9 @@ jobs:
           Priority: optional
           Architecture: all
           Depends: python3-gi, python3-requests, python3-pil, python3-vdf, python3-psutil, icoextract, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-manette-0.2
-          Maintainer: Faugus <felix.ribeiro@live.com>
+          Maintainer: scriptotaku
           Description: A simple and lightweight app for running Windows games using UMU-Launcher
-          Homepage: https://github.com/Faugus/${PACKAGE_NAME}
+          Homepage: https://github.com/scriptotaku/larp-launcher
           EOF
 
           dpkg-deb --build "${INSTALL_DIR}" "${DEB_NAME}"
@@ -329,7 +329,7 @@ jobs:
           cd "$WORK_DIR"
 
           wget -q -O "${PACKAGE}_${TAG}.orig.tar.gz" \
-            "https://github.com/Faugus/${PACKAGE}/archive/refs/tags/${TAG}.tar.gz"
+            "https://github.com/scriptotaku/larp-launcher/archive/refs/tags/${TAG}.tar.gz"
           tar -xzf "${PACKAGE}_${TAG}.orig.tar.gz"
 
           export DEBSIGN_KEYID="$PPA_GPG_KEY_ID"
@@ -349,10 +349,10 @@ jobs:
           Source: $PACKAGE
           Section: games
           Priority: optional
-          Maintainer: Faugus <felix.ribeiro@live.com>
+          Maintainer: scriptotaku
           Build-Depends: debhelper-compat (= 13), dh-python, python3-all, meson, ninja-build, libgtk-3-bin
           Standards-Version: 4.6.0
-          Homepage: https://github.com/Faugus/$PACKAGE
+          Homepage: https://github.com/scriptotaku/larp-launcher
 
           Package: $PACKAGE
           Architecture: all
@@ -365,7 +365,7 @@ jobs:
 
             * Release $TAG for $DISTRO
 
-           -- Faugus <felix.ribeiro@live.com>  $(date -R)
+           -- scriptotaku  $(date -R)
           EOF
 
             cat > debian/rules <<'RULES'

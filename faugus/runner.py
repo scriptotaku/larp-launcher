@@ -21,6 +21,8 @@ from faugus.core import *
 from faugus.ea_fix import *
 from faugus.steam_setup import IS_STEAM_FLATPAK
 from faugus.migration import fix_legacy_shortcut_icons
+from faugus.statistics import SessionHistory, SessionRecord
+from faugus.path_manager import PRODUCT_NAME
 
 GLib.set_prgname("io.github.Faugus.faugus-launcher")
 
@@ -212,6 +214,7 @@ class FaugusRun:
         self.log_process = None
         self.proton_latest = None
         self.proton_exists = False
+        self.session_recorded = False
 
         self.load_config()
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: self.on_process_exit(None, None))
@@ -465,7 +468,7 @@ class FaugusRun:
                     result, fd_list = Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_with_unix_fd_list_sync(
                         "org.freedesktop.login1", "/org/freedesktop/login1",
                         "org.freedesktop.login1.Manager", "Inhibit",
-                        GLib.Variant("(ssss)", ("sleep:idle", "Faugus Launcher", "Game is running", "block")),
+                        GLib.Variant("(ssss)", ("sleep:idle", PRODUCT_NAME, "Game is running", "block")),
                         GLib.VariantType("(h)"), Gio.DBusCallFlags.NONE, -1, None, None,
                     )
                     self.inhibit_fd = fd_list.steal_fds()[result.unpack()[0]]
@@ -847,6 +850,33 @@ class FaugusRun:
                 break
         save_json_file(games, GAMES_JSON)
 
+    def _record_session(self):
+        if self.session_recorded or not self.gameid or not hasattr(self, "start_time"):
+            return
+
+        ended_timestamp = time.time()
+        runtime = int(ended_timestamp - self.start_time)
+        if runtime <= 0:
+            return
+
+        metadata = {}
+        for game in load_json_file(GAMES_JSON, []):
+            if game.get("gameid") == self.gameid:
+                metadata = game
+                break
+
+        history_path = os.path.join(FAUGUS_LAUNCHER_SHARE_DIR, "session-history.jsonl")
+        SessionHistory(history_path).append(SessionRecord(
+            game_id=self.gameid,
+            title=self.title or metadata.get("title") or self.gameid,
+            started_at=datetime.fromtimestamp(self.start_time).astimezone().isoformat(),
+            ended_at=datetime.fromtimestamp(ended_timestamp).astimezone().isoformat(),
+            duration_seconds=runtime,
+            runner=str(metadata.get("runner", self.default_runner)),
+            source=str(metadata.get("source", "direct")),
+        ))
+        self.session_recorded = True
+
     def on_process_exit(self, pid, condition):
         import psutil
 
@@ -901,6 +931,10 @@ class FaugusRun:
             self.progress_save_source = None
 
         self._save_progress()
+        try:
+            self._record_session()
+        except (OSError, TypeError, ValueError) as error:
+            print(f"Unable to record play session: {error}")
 
         if self.gameid:
             self._mark_running(False)

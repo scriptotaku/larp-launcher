@@ -1,0 +1,15 @@
+py.install_sources(
+  '__init__.py',
+  'base.py',
+  'bottles.py',
+  'common.py',
+  'desktop.py',
+  'folder.py',
+  'heroic.py',
+  'lutris.py',
+  'library.py',
+  'preview.py',
+  'registry.py',
+  'steam.py',
+  subdir: 'faugus/providers',
+)

@@ -15,6 +15,7 @@ from pathlib import Path
 from gi.repository import GLib, Gio
 
 from faugus.language_config import *
+from faugus.path_manager import PRODUCT_NAME
 
 _background_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="faugus-backup-worker")
 
@@ -496,7 +497,7 @@ def backup_selection_from_config(config):
 
 
 def run_backup_with_notification(dest_path, prefixes, shortcuts=None, protons=None, games=None):
-    send_desktop_notification("Faugus", _("Backup started"))
+    send_desktop_notification(PRODUCT_NAME, _("Backup started"))
     try:
         new_date = perform_backup(
             dest_path,
@@ -506,9 +507,9 @@ def run_backup_with_notification(dest_path, prefixes, shortcuts=None, protons=No
             games=games,
         )
     except BackupCancelled:
-        send_desktop_notification("Faugus", _("Backup cancelled"))
+        send_desktop_notification(PRODUCT_NAME, _("Backup cancelled"))
         return None
-    send_desktop_notification("Faugus", _("Backup completed"))
+    send_desktop_notification(PRODUCT_NAME, _("Backup completed"))
     return new_date
 
 
@@ -542,7 +543,7 @@ def _perform_scheduled_backup(config):
     free_bytes = get_free_space_bytes(expand_path(dest_dir))
     if free_bytes is not None and needed_bytes > free_bytes:
         send_desktop_notification(
-            "Faugus",
+            PRODUCT_NAME,
             _("Backup failed: not enough disk space ({} needed, {} available).").format(
                 format_size(needed_bytes), format_size(free_bytes)),
         )
@@ -566,7 +567,7 @@ def _run_scheduled_backup_if_due(config):
         try:
             _perform_scheduled_backup(config)
         except Exception:
-            send_desktop_notification("Faugus", _("Backup failed."))
+            send_desktop_notification(PRODUCT_NAME, _("Backup failed."))
             suppress_immediate_auto_backup(config)
 
     run_in_background(worker)
@@ -646,7 +647,7 @@ def setup_autostart(enable):
         with open(desktop_file, "w") as f:
             f.write("[Desktop Entry]\n")
             f.write("Type=Application\n")
-            f.write("Name=Faugus Backup Service\n")
+            f.write(f"Name={PRODUCT_NAME} Backup Service\n")
             f.write(exec_line)
             f.write("Hidden=false\n")
             f.write("NoDisplay=false\n")
@@ -761,7 +762,7 @@ def daemon_mode():
                 if should_run_backup(config):
                     _perform_scheduled_backup(config)
             except Exception:
-                send_desktop_notification("Faugus", _("Backup failed."))
+                send_desktop_notification(PRODUCT_NAME, _("Backup failed."))
                 suppress_immediate_auto_backup(config)
         time.sleep(5)
 

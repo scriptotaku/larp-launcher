@@ -8,6 +8,7 @@ import sys
 import threading
 import warnings
 import weakref
+from pathlib import Path
 import gi
 import vdf
 from datetime import datetime
@@ -24,6 +25,28 @@ from faugus.ea_fix import *
 from faugus.migration import fix_legacy_shortcut_icons
 from faugus.main_screen_nav import adjust_widget_value, carrousel_move_coalesced, focus_bottom_bar_by_column, focus_flowbox_child, focus_top_bar, navigate_focus
 from faugus.tray_only import spawn as tray_only_spawn
+from faugus.import_dialog import LibraryImportWindow
+from faugus.game_metadata import GameMetadataWindow
+from faugus.diagnostics import inspect_game
+from faugus.diagnostics_window import DiagnosticsWindow
+from faugus.library_filters import game_matches_query
+from faugus.library_exchange import dumps_game_definition
+from faugus.capsules import create_capsule
+from faugus.collections import collection_games, load_collections
+from faugus.collections_window import CollectionsWindow
+from faugus.library_views import VIEW_QUERIES, library_counts, view_query
+from faugus.performance_presets import PRESETS, apply_performance_preset
+from faugus.prefix_snapshots import create_snapshot
+from faugus.relink import apply_relink_candidate, find_relink_candidates
+from faugus.source_health import is_missing_executable
+from faugus.statistics_window import StatisticsWindow
+from faugus.storage_window import StorageWindow
+from faugus.session_center_window import SessionCenterWindow
+from faugus.bulk_edit import UNSET, bulk_edit_games
+from faugus.bulk_edit_window import BulkEditWindow
+from faugus.setup_wizard import SetupWizard, setup_needed
+from faugus.log_filter import filter_log_text, log_match_count
+from faugus.library_watch import snapshot_roots, diff_snapshots
 
 VERSION = "2.6.1"
 
@@ -117,7 +140,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
     _carrousel_scroll_time = 0
 
     def __init__(self, app):
-        super().__init__(application=app, title="Faugus")
+        super().__init__(application=app, title=PRODUCT_NAME)
         apply_titlebar_preference(self)
         self.add_css_class("main-window")
         self.connect("close-request", self.on_close)
@@ -126,7 +149,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.lazy_images = LazyImages(self)
         self.auto_hide = AutoHide(self)
         self.connect("notify::scale-factor", self.on_scale_factor_changed)
-        print(f"Faugus {VERSION}")
+        print(f"{PRODUCT_NAME} {VERSION}")
 
         self.fullscreen_activated = False
         self.system_tray = False
@@ -137,6 +160,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.processes = {}
         self.play_sessions = {}
+        self.library_watch_snapshot = None
+        self.library_watch_pending = False
 
         if not os.path.exists(RUNNING_GAMES):
             save_json_file({}, RUNNING_GAMES)
@@ -330,6 +355,48 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.action_context_hide.connect("activate", self.on_context_menu_hide)
         self.add_action(self.action_context_hide)
 
+        self.action_context_favorite = Gio.SimpleAction.new("context-favorite", None)
+        self.action_context_favorite.connect("activate", self.on_context_menu_favorite)
+        self.add_action(self.action_context_favorite)
+
+        self.action_context_metadata = Gio.SimpleAction.new("context-metadata", None)
+        self.action_context_metadata.connect("activate", self.on_context_menu_metadata)
+        self.add_action(self.action_context_metadata)
+
+        self.action_context_performance = Gio.SimpleAction.new(
+            "context-performance", GLib.VariantType.new("s")
+        )
+        self.action_context_performance.connect("activate", self.on_context_menu_performance)
+        self.add_action(self.action_context_performance)
+
+        self.action_context_diagnostics = Gio.SimpleAction.new("context-diagnostics", None)
+        self.action_context_diagnostics.connect("activate", self.on_context_menu_diagnostics)
+        self.add_action(self.action_context_diagnostics)
+
+        self.action_context_export_definition = Gio.SimpleAction.new(
+            "context-export-definition", None
+        )
+        self.action_context_export_definition.connect(
+            "activate", self.on_context_menu_export_definition
+        )
+        self.add_action(self.action_context_export_definition)
+
+        self.action_context_export_capsule = Gio.SimpleAction.new(
+            "context-export-capsule", None
+        )
+        self.action_context_export_capsule.connect(
+            "activate", self.on_context_menu_export_capsule
+        )
+        self.add_action(self.action_context_export_capsule)
+
+        self.action_context_snapshot_prefix = Gio.SimpleAction.new(
+            "context-snapshot-prefix", None
+        )
+        self.action_context_snapshot_prefix.connect(
+            "activate", self.on_context_menu_snapshot_prefix
+        )
+        self.add_action(self.action_context_snapshot_prefix)
+
         self.action_context_category = Gio.SimpleAction.new("context-category", GLib.VariantType.new("s"))
         self.action_context_category.connect("activate", self.on_context_menu_category)
         self.add_action(self.action_context_category)
@@ -434,6 +501,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             gamepad.init_gamepad(self)
 
         GLib.timeout_add(1000, self.check_running)
+        GLib.timeout_add_seconds(20, self.poll_library_watch)
+        GLib.idle_add(self.maybe_show_setup_wizard)
 
     def update_icon(self, carrousel_games=None):
         game = self.selected(carrousel_games)
@@ -458,6 +527,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not selected_items:
             return None
         return getattr(selected_items[0], 'game', None)
+
+    def selected_games(self):
+        """Return all selected games, including multi-selection in the flowbox."""
+        if self.carrousel_active():
+            game = self.selected(carrousel_games=None)
+            return [game] if game else []
+        return [getattr(child, "game", None)
+                for child in self.flowbox.get_selected_children()
+                if getattr(child, "game", None) is not None]
 
     def banner_overlay_enabled(self):
         return self.interface_mode in ("Covers", "Carrousel") and self.banner_enabled
@@ -1346,6 +1424,24 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             return btn
 
         self.button_add = create_button("faugus-add-symbolic", self.on_button_add_clicked)
+        self.button_bulk_edit = Gtk.Button(label=_("Bulk edit"))
+        self.button_bulk_edit.add_css_class("main-control")
+        self.button_bulk_edit.set_tooltip_text(_("Edit selected games"))
+        self.button_bulk_edit.connect("clicked", self.on_button_bulk_edit_clicked)
+        self.button_import = create_button(
+            "faugus-import-symbolic", self.on_button_import_clicked, _("Import libraries")
+        )
+        self.button_statistics = create_button(
+            "faugus-statistics-symbolic", self.on_button_statistics_clicked, _("Statistics")
+        )
+        self.button_storage = create_button(
+            "faugus-storage-symbolic", self.on_button_storage_clicked, _("Storage usage")
+        )
+        self.button_session_center = create_button(
+            "faugus-session-symbolic",
+            self.on_button_session_center_clicked,
+            _("Active sessions"),
+        )
         self.button_settings = create_button("faugus-settings-symbolic", self.on_button_settings_clicked)
         self.button_kill = create_button("faugus-kill-symbolic", self.on_button_kill_clicked, _("Kill all running games"))
         self.button_play = create_button("faugus-play-symbolic", self.on_button_play_clicked)
@@ -1357,6 +1453,60 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.entry_search.connect("changed", self.on_search_changed)
         self.entry_search.connect("activate", self.on_search_activate)
         self.entry_search.set_size_request(170, 50)
+
+        self.button_view = Gtk.MenuButton(label=_("Views"))
+        self.button_view.add_css_class("main-control")
+        self.button_view.set_size_request(110, 50)
+        view_popover = Gtk.Popover()
+        view_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        view_box.set_margin_top(8)
+        view_box.set_margin_bottom(8)
+        view_box.set_margin_start(8)
+        view_box.set_margin_end(8)
+        view_counts = library_counts(load_json_file(GAMES_JSON, []))
+        library_data = load_json_file(GAMES_JSON, [])
+        self.custom_collections = load_collections(COLLECTIONS_FILE)
+        view_count_labels = {
+            "All games": view_counts["total"],
+            "Favorites": view_counts["favorites"],
+            "Never played": view_counts["never_played"],
+            "Imported games": view_counts["imported"],
+            "Missing files": view_counts["missing"],
+            "Recently played": view_counts["played"],
+        }
+
+        def apply_view(_button, view_name):
+            self.entry_search.set_text(view_query(view_name))
+            if view_name == "Recently played":
+                self.current_sort_id = "lastplayed"
+                self.button_sort.set_label(self.sort_map["lastplayed"])
+                self.flowbox.invalidate_sort()
+            view_popover.popdown()
+
+        for view_name in VIEW_QUERIES:
+            view_button = Gtk.Button(label=f"{view_name} ({view_count_labels[view_name]})")
+            view_button.set_has_frame(False)
+            view_button.connect("clicked", apply_view, view_name)
+            view_box.append(view_button)
+        if self.custom_collections:
+            collection_heading = Gtk.Label(label=_("Custom collections"), xalign=0)
+            collection_heading.add_css_class("dim-label")
+            view_box.append(collection_heading)
+            for collection in self.custom_collections:
+                count = len(collection_games(collection, library_data))
+                collection_button = Gtk.Button(label=f"{collection.name} ({count})")
+                collection_button.set_has_frame(False)
+                collection_button.connect(
+                    "clicked",
+                    lambda _button, query=collection.query: self.entry_search.set_text(query),
+                )
+                view_box.append(collection_button)
+        manage_collections = Gtk.Button(label=_("Manage collections"))
+        manage_collections.set_has_frame(False)
+        manage_collections.connect("clicked", lambda *_: self.on_button_manage_collections())
+        view_box.append(manage_collections)
+        view_popover.set_child(view_box)
+        self.button_view.set_popover(view_popover)
 
         search_key_controller = Gtk.EventControllerKey()
         search_key_controller.connect("key-pressed", self.on_search_entry_key)
@@ -1499,7 +1649,20 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.lazy_images.watch(scroll_box)
 
         self.flowbox = Gtk.FlowBox()
-        self.flowbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.flowbox.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
+        self.empty_state = Gtk.Label(
+            label=_("No games yet. Use Add or Import libraries to build your collection."),
+            wrap=True,
+        )
+        self.empty_state.set_margin_top(48)
+        self.empty_state.set_margin_start(24)
+        self.empty_state.set_margin_end(24)
+        self.empty_state.add_css_class("dim-label")
+        self.flowbox_overlay = Gtk.Overlay()
+        self.flowbox_overlay.set_child(self.flowbox)
+        self.flowbox_overlay.add_overlay(self.empty_state)
+        self.empty_state.set_halign(Gtk.Align.CENTER)
+        self.empty_state.set_valign(Gtk.Align.CENTER)
         self.flowbox.connect("keynav-failed", self.on_flowbox_keynav_failed)
         self._last_flowbox_keyval = None
         flowbox_keyval_tracker = Gtk.EventControllerKey()
@@ -1613,8 +1776,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.flowbox.set_sort_func(sort_games, None)
         self.flowbox.set_filter_func(filter_games, None)
-        scroll_box.set_child(self.flowbox)
-        scroll_box.get_child().set_scroll_to_focus(False)
+        scroll_box.set_child(self.flowbox_overlay)
         self.smooth_scroll = SmoothScroll(self, scroll_box, self.flowbox)
 
         bottom_bar_key_controller = Gtk.EventControllerKey()
@@ -1645,10 +1807,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             center_grid = Gtk.Grid()
             center_grid.set_column_spacing(10)
             center_grid.attach(self.button_add, 0, 0, 1, 1)
-            center_grid.attach(self.button_settings, 1, 0, 1, 1)
-            center_grid.attach(self.entry_search, 2, 0, 1, 1)
-            center_grid.attach(self.button_kill, 3, 0, 1, 1)
-            center_grid.attach(self.button_play, 4, 0, 1, 1)
+            center_grid.attach(self.button_bulk_edit, 1, 0, 1, 1)
+            center_grid.attach(self.button_import, 2, 0, 1, 1)
+            center_grid.attach(self.button_statistics, 3, 0, 1, 1)
+            center_grid.attach(self.button_storage, 4, 0, 1, 1)
+            center_grid.attach(self.button_session_center, 5, 0, 1, 1)
+            center_grid.attach(self.button_view, 6, 0, 1, 1)
+            center_grid.attach(self.button_settings, 7, 0, 1, 1)
+            center_grid.attach(self.entry_search, 8, 0, 1, 1)
+            center_grid.attach(self.button_kill, 9, 0, 1, 1)
+            center_grid.attach(self.button_play, 10, 0, 1, 1)
             center_grid.set_valign(Gtk.Align.CENTER)
             center_grid.set_vexpand(False)
 
@@ -1678,10 +1846,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.entry_search.set_hexpand(True)
 
             grid_controls.attach(self.button_add,   0, 0, 1, 1)
-            grid_controls.attach(self.button_settings,   1, 0, 1, 1)
-            grid_controls.attach(self.entry_search, 2, 0, 1, 1)
-            grid_controls.attach(self.button_kill,       3, 0, 1, 1)
-            grid_controls.attach(self.button_play,  4, 0, 1, 1)
+            grid_controls.attach(self.button_bulk_edit, 1, 0, 1, 1)
+            grid_controls.attach(self.button_import,     2, 0, 1, 1)
+            grid_controls.attach(self.button_statistics, 3, 0, 1, 1)
+            grid_controls.attach(self.button_storage,     4, 0, 1, 1)
+            grid_controls.attach(self.button_session_center, 5, 0, 1, 1)
+            grid_controls.attach(self.button_view,       6, 0, 1, 1)
+            grid_controls.attach(self.button_settings,   7, 0, 1, 1)
+            grid_controls.attach(self.entry_search, 8, 0, 1, 1)
+            grid_controls.attach(self.button_kill,       9, 0, 1, 1)
+            grid_controls.attach(self.button_play,  10, 0, 1, 1)
 
             self.box_bottom.append(self.auto_hide.wrap(grid_controls, "bottom"))
 
@@ -1796,7 +1970,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         return category in (cats or [_("None")])
 
     def game_matches_filter(self, game, search_text):
-        if search_text and search_text not in game.title.lower():
+        if not game_matches_query(game, search_text):
             return False
         if self.categories_enabled and self.current_category and self.current_category != _("All"):
             return self.game_in_category(game, self.current_category)
@@ -2487,6 +2661,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             return
 
         self.flowbox.invalidate_filter()
+        if hasattr(self, "empty_state"):
+            query = entry.get_text().strip()
+            self.empty_state.set_text(
+                _("No games match this search.") if query else
+                _("No games yet. Use Add or Import libraries to build your collection.")
+            )
+            # FlowBox updates child visibility asynchronously; this keeps the
+            # empty state useful for an actually empty library immediately.
+            self.empty_state.set_visible(not self.games)
         self.select_first_visible_child()
 
     def on_manage_categories_clicked(self, widget):
@@ -2772,7 +2955,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         for label, icon, handler in (
             (_("Shut down"), "faugus-shutdown-symbolic", self.on_shutdown),
             (_("Reboot"), "faugus-reboot-symbolic", self.on_reboot),
-            (_("Close Faugus"), "faugus-close-symbolic", self.on_close_fullscreen),
+            (_(f"Close {PRODUCT_NAME}"), "faugus-close-symbolic", self.on_close_fullscreen),
         ):
             image = new_icon_image(f"{icon}.svg", 64)
             text = Gtk.Label(label=label)
@@ -2988,6 +3171,23 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if show_duplicate:
             actions_section.append(_("Duplicate"), "win.context-duplicate")
 
+        favorite_label = _("Remove favorite") if game.favorite else _("Add favorite")
+        actions_section.append(favorite_label, "win.context-favorite")
+        actions_section.append(_("Tags and notes"), "win.context-metadata")
+        performance_menu = Gio.Menu()
+        for preset_name in PRESETS:
+            label = f"✓ {preset_name}" if game.performance_preset == preset_name else preset_name
+            item = Gio.MenuItem.new(label, None)
+            item.set_action_and_target_value(
+                "win.context-performance", GLib.Variant.new_string(preset_name)
+            )
+            performance_menu.append_item(item)
+        actions_section.append_submenu(_("Performance preset"), performance_menu)
+        actions_section.append(_("Launch diagnostics"), "win.context-diagnostics")
+        actions_section.append(_("Export game definition"), "win.context-export-definition")
+        actions_section.append(_("Export game capsule"), "win.context-export-capsule")
+        if show_prefix_location:
+            actions_section.append(_("Create prefix snapshot"), "win.context-snapshot-prefix")
         actions_section.append(hide_label, "win.context-hide")
         actions_section.append_submenu(_("Category"), category_menu)
 
@@ -3658,6 +3858,210 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             self.select_first_child_when_ready()
 
+    def _save_user_metadata(self, game, favorite, tags, notes, rating=None):
+        data = load_json_file_or_none(GAMES_JSON)
+        if data is None:
+            return False
+        for item in data:
+            if item.get("gameid") == game.gameid:
+                item["favorite"] = bool(favorite)
+                item["tags"] = list(tags or [])
+                item["notes"] = str(notes or "")
+                item["rating"] = max(0, min(5, int(rating if rating is not None else getattr(game, "rating", 0) or 0)))
+                break
+        else:
+            return False
+        save_json_file(data, GAMES_JSON)
+        game.favorite = bool(favorite)
+        game.tags = list(tags or [])
+        game.notes = str(notes or "")
+        game.rating = max(0, min(5, int(rating if rating is not None else getattr(game, "rating", 0) or 0)))
+        child = self.find_flowbox_child_for_game(game)
+        if child is not None:
+            child.label.set_text(f"★ {game.title}" if game.favorite else game.title)
+        self.flowbox.invalidate_filter()
+        return True
+
+    def on_context_menu_favorite(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if game:
+            self._save_user_metadata(game, not game.favorite, game.tags, game.notes)
+
+    def on_context_menu_metadata(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+
+        def save(favorite, tags, notes, rating):
+            self._save_user_metadata(game, favorite, tags, notes, rating)
+
+        self.metadata_window = GameMetadataWindow(self, game, save)
+        self.metadata_window.present()
+
+    def on_context_menu_performance(self, _action, param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        preset_name = param.get_string()
+        data = load_json_file_or_none(GAMES_JSON)
+        if data is None:
+            return
+        for item in data:
+            if item.get("gameid") == game.gameid:
+                apply_performance_preset(item, preset_name)
+                for field, value in PRESETS[preset_name].items():
+                    setattr(game, field, value)
+                game.performance_preset = preset_name
+                save_json_file(data, GAMES_JSON)
+                return
+
+    def on_context_menu_diagnostics(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        game_data = None
+        for item in load_json_file(GAMES_JSON, []):
+            if item.get("gameid") == game.gameid:
+                game_data = item
+                break
+        if game_data is None:
+            return
+        from faugus.runner import build_launch_command
+        import_roots = ConfigManager().config.get("import-folders", [])
+        if isinstance(import_roots, str):
+            import_roots = [import_roots] if import_roots else []
+
+        candidates = find_relink_candidates(game_data, import_roots)
+
+        def relink(path):
+            apply_relink_candidate(game_data, path)
+            data = load_json_file(GAMES_JSON, [])
+            for item in data:
+                if item.get("gameid") == game.gameid:
+                    item["path"] = game_data["path"]
+                    break
+            self.backup_games()
+            save_json_file(data, GAMES_JSON)
+            self.load_games()
+            self.notify_tray_menu_changed()
+
+        self.diagnostics_window = DiagnosticsWindow(
+            self,
+            game.title,
+            inspect_game(
+                game_data,
+                search_roots=import_roots,
+                runner_roots=COMPATIBILITY_DIRS,
+            ),
+            build_launch_command(game_data),
+            bundle_game=game_data,
+            logs_root=LOGS_DIR,
+            relink_candidates=candidates,
+            on_relink=relink,
+        )
+        self.diagnostics_window.present()
+
+    def on_context_menu_export_definition(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        chooser = Gtk.FileChooserNative(
+            title="Export game definition",
+            transient_for=self,
+            modal=True,
+            action=Gtk.FileChooserAction.SAVE,
+            accept_label="Export",
+            cancel_label="Cancel",
+        )
+        safe_title = "".join(char if char.isalnum() or char in "-_." else "_" for char in game.title)
+        chooser.set_current_name(f"{safe_title or game.gameid}.faugus-game.json")
+
+        def on_response(dialog, response):
+            try:
+                if response == Gtk.ResponseType.ACCEPT:
+                    selected = dialog.get_file()
+                    path = selected.get_path() if selected is not None else None
+                    if path:
+                        Path(path).write_text(dumps_game_definition(game), encoding="utf-8")
+            except OSError:
+                pass
+            finally:
+                dialog.destroy()
+
+        chooser.connect("response", on_response)
+        chooser.show()
+
+    def on_context_menu_export_capsule(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        chooser = Gtk.FileChooserNative(
+            title="Export game capsule",
+            transient_for=self,
+            modal=True,
+            action=Gtk.FileChooserAction.SAVE,
+            accept_label="Export",
+            cancel_label="Cancel",
+        )
+        safe_title = "".join(char if char.isalnum() or char in "-_." else "_" for char in game.title)
+        chooser.set_current_name(f"{safe_title or game.gameid}.faugus-capsule.zip")
+
+        def on_response(dialog, response):
+            try:
+                if response == Gtk.ResponseType.ACCEPT:
+                    selected = dialog.get_file()
+                    path = selected.get_path() if selected is not None else None
+                    if path:
+                        artwork = [getattr(game, "cover", ""), getattr(game, "icon", "")]
+                        create_capsule(path, game, artwork_paths=[item for item in artwork if item])
+            except (OSError, ValueError):
+                pass
+            finally:
+                dialog.destroy()
+
+        chooser.connect("response", on_response)
+        chooser.show()
+
+    def on_context_menu_snapshot_prefix(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        prefix = expand_path(getattr(game, "prefix", ""))
+        if not prefix or not os.path.isdir(prefix):
+            return
+        chooser = Gtk.FileChooserNative(
+            title="Create prefix snapshot",
+            transient_for=self,
+            modal=True,
+            action=Gtk.FileChooserAction.SAVE,
+            accept_label="Create",
+            cancel_label="Cancel",
+        )
+        safe_title = "".join(char if char.isalnum() or char in "-_." else "_" for char in game.title)
+        chooser.set_current_name(f"{safe_title or game.gameid}.prefix.tar.gz")
+
+        def on_response(dialog, response):
+            try:
+                if response == Gtk.ResponseType.ACCEPT:
+                    selected = dialog.get_file()
+                    path = selected.get_path() if selected is not None else None
+                    if path:
+                        create_snapshot(prefix, path, label=game.title)
+            except (OSError, ValueError):
+                pass
+            finally:
+                dialog.destroy()
+
+        chooser.connect("response", on_response)
+        chooser.show()
+
     def on_context_menu_category(self, action, param):
         category_name = param.get_string()
         game = self.selected()
@@ -3838,6 +4242,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         tab_switcher.set_margin_end(10)
 
         text_buffers = {}
+        raw_texts = {}
+        filter_entries = {}
+        filter_counts = {}
         dialog_open = [True]
         tab_pages = [
             ("proton", "Proton", self.proton_log),
@@ -3852,7 +4259,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             if os.path.isfile(log_path):
                 load_text_progressively(
                     log_path, text_view, lambda: dialog_open[0],
-                    lambda buffer, name=name: text_buffers.__setitem__(name, buffer))
+                    lambda buffer, name=name: (
+                        text_buffers.__setitem__(name, buffer),
+                        raw_texts.__setitem__(name, buffer.get_text(*buffer.get_bounds(), False)),
+                    ))
 
             scrolled_window = Gtk.ScrolledWindow()
             scrolled_window.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
@@ -3870,7 +4280,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 button.set_active(True)
             else:
                 button.set_group(first_button)
-            button.connect("toggled", lambda btn, n=name: view_stack.set_visible_child_name(n) if btn.get_active() else None)
+            button.connect(
+                "toggled",
+                lambda btn, n=name: (
+                    view_stack.set_visible_child_name(n), apply_log_filter(name=n)
+                ) if btn.get_active() else None,
+            )
             tab_switcher.append(button)
             tab_button_widgets.append(button)
 
@@ -3880,7 +4295,33 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         box_tabs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box_tabs.append(tab_switcher)
+        filter_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        filter_bar.set_margin_start(10)
+        filter_bar.set_margin_end(10)
+        filter_entry = Gtk.SearchEntry(placeholder_text=_("Filter log lines…"))
+        filter_entry.set_hexpand(True)
+        filter_count = Gtk.Label(label="")
+        filter_bar.append(filter_entry)
+        filter_bar.append(filter_count)
+        box_tabs.append(filter_bar)
         box_tabs.append(view_stack)
+
+        def apply_log_filter(_entry=None, name=None):
+            name = name or view_stack.get_visible_child_name()
+            source = raw_texts.get(name)
+            if source is None:
+                buffer = text_buffers[name]
+                source = buffer.get_text(*buffer.get_bounds(), False)
+                raw_texts[name] = source
+            query = filter_entry.get_text()
+            filtered = filter_log_text(source, query)
+            buffer = text_buffers[name]
+            buffer.set_text(filtered)
+            filter_count.set_text(_("{} matching lines").format(log_match_count(source, query)))
+
+        filter_entry.connect("search-changed", apply_log_filter)
+        filter_entries["all"] = filter_entry
+        filter_counts["all"] = filter_count
 
         frame = Gtk.Frame()
         frame.set_margin_top(10)
@@ -3960,7 +4401,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         base_gameid = title_formatted
         title_formatted = unique_gameid(base_gameid, self._existing_gameids())
         if title_formatted != base_gameid:
-            print(f"Faugus Launcher: game ID '{base_gameid}' already in use, assigned '{title_formatted}'")
+            print(f"{PRODUCT_NAME}: game ID '{base_gameid}' already in use, assigned '{title_formatted}'")
 
         icon = game.icon
         new_icon = f"{ICONS_DIR}/{title_formatted}.png"
@@ -4140,6 +4581,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.games.append(game)
 
         self.games = sorted(self.games, key=lambda x: x.title.lower())
+        if hasattr(self, "empty_state"):
+            self.empty_state.set_visible(not self.games)
 
         if self.carrousel_active():
             self.render_carrousel()
@@ -4217,8 +4660,17 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if self.interface_mode in ("Covers", "Carrousel"):
             hbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
-        game_label = Gtk.Label.new(game.title)
+        game_label = Gtk.Label.new(
+            f"★ {game.title}" if getattr(game, "favorite", False) else game.title
+        )
         game_label.add_css_class("game-label")
+
+        source_name = getattr(game, "source", "") or getattr(game, "runner", "")
+        source_label = Gtk.Label.new(str(source_name).replace("-", " ").title() if source_name else "")
+        source_label.add_css_class("dim-label")
+        source_label.add_css_class("source-badge")
+        source_label.set_visible(bool(source_name))
+        source_label.set_ellipsize(Pango.EllipsizeMode.END)
 
         if self.interface_mode in ("Grid", "Covers", "Carrousel"):
             game_label.set_wrap(True)
@@ -4263,6 +4715,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             hbox.append(image)
             hbox.append(game_label)
+            hbox.append(source_label)
 
             child.set_size_request(300, -1)
             self.flowbox.set_homogeneous(True)
@@ -4293,6 +4746,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             game_label.set_vexpand(True)
             game_label.set_valign(Gtk.Align.CENTER)
             hbox.append(game_label)
+            source_label.set_halign(Gtk.Align.CENTER)
+            hbox.append(source_label)
 
             child.set_valign(Gtk.Align.FILL)
             child.set_halign(Gtk.Align.FILL)
@@ -4329,6 +4784,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             game_label.set_vexpand(True)
             game_label.set_valign(Gtk.Align.CENTER)
             hbox.append(game_label)
+            source_label.set_halign(Gtk.Align.CENTER)
+            hbox.append(source_label)
 
         overlay = Gtk.Overlay()
         deco_entry = GObject.new(Gtk.Box, css_name="entry")
@@ -4623,7 +5080,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 f.write(
                     "[Desktop Entry]\n"
                     "Type=Application\n"
-                    "Name=Faugus\n"
+                    f"Name={PRODUCT_NAME}\n"
                     f"Exec={exec_cmd}{hide_arg}\n"
                     f"Icon={icon}\n"
                     "Categories=Game;\n"
@@ -4808,6 +5265,170 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         add_game_dialog.connect("response", self.on_dialog_response, add_game_dialog)
 
         add_game_dialog.present()
+
+    def on_button_bulk_edit_clicked(self, _widget):
+        games = self.selected_games()
+        if not games:
+            return
+        existing = getattr(self, "bulk_edit_window", None)
+        if existing is not None and existing.get_visible():
+            existing.present()
+            return
+
+        def apply_changes(fields):
+            data = load_json_file(GAMES_JSON, [])
+            selected_ids = {game.gameid for game in games}
+            kwargs = {key: (UNSET if value is None else value)
+                      for key, value in fields.items() if key != "replace_tags"}
+            bulk_edit_games(data, selected_ids, replace_tags=fields["replace_tags"], **kwargs)
+            self.backup_games()
+            save_json_file(data, GAMES_JSON)
+            self.load_games()
+            self.notify_tray_menu_changed()
+
+        self.bulk_edit_window = BulkEditWindow(self, len(games), apply_changes)
+        self.bulk_edit_window.connect(
+            "close-request", lambda *_: setattr(self, "bulk_edit_window", None)
+        )
+        self.bulk_edit_window.present()
+
+    def on_button_import_clicked(self, _widget):
+        self.library_watch_pending = False
+        if hasattr(self, "button_import"):
+            self.button_import.remove_css_class("attention")
+            self.button_import.set_tooltip_text(_("Import libraries"))
+        existing_window = getattr(self, "library_import_window", None)
+        if existing_window is not None and existing_window.get_visible():
+            existing_window.present()
+            return
+
+        existing_library = load_json_file(GAMES_JSON, [])
+        prefix_root = expand_path(
+            ConfigManager().config.get("default-prefix", "")
+        ) or None
+
+        def apply_import(merged_library):
+            self.backup_games()
+            save_json_file(merged_library, GAMES_JSON)
+            self.load_games()
+            self.notify_tray_menu_changed()
+
+        self.library_import_window = LibraryImportWindow(
+            self,
+            existing_library=existing_library,
+            prefix_root=prefix_root,
+            on_apply=apply_import,
+            on_import_definition=apply_import,
+            folder_snapshot=self.library_watch_snapshot,
+        )
+        self.library_import_window.connect(
+            "close-request", lambda *_: setattr(self, "library_import_window", None)
+        )
+        self.library_import_window.present()
+
+    def maybe_show_setup_wizard(self):
+        if getattr(self, "_setup_wizard_shown", False):
+            return False
+        self._setup_wizard_shown = True
+        if getattr(self.get_application(), "console_mode", False):
+            return False
+        if setup_needed(ConfigManager().config):
+            self.setup_wizard = SetupWizard(self, lambda: None)
+            self.setup_wizard.present()
+        return False
+
+    def poll_library_watch(self):
+        """Poll configured roots and mark Import for review when they change."""
+        roots = ConfigManager().config.get("import-folders", [])
+        if not isinstance(roots, list) or not roots:
+            return True
+        current = snapshot_roots(roots)
+        if self.library_watch_snapshot is None:
+            self.library_watch_snapshot = current
+            return True
+        changes = diff_snapshots(self.library_watch_snapshot, current)
+        self.library_watch_snapshot = current
+        if changes:
+            self.library_watch_pending = True
+            if hasattr(self, "button_import"):
+                self.button_import.add_css_class("attention")
+                self.button_import.set_tooltip_text(
+                    _("Library folders changed — open Import libraries to review")
+                )
+        return True
+
+    def on_button_manage_collections(self):
+        existing_window = getattr(self, "collections_window", None)
+        if existing_window is not None and existing_window.get_visible():
+            existing_window.present()
+            return
+        self.collections_window = CollectionsWindow(self, COLLECTIONS_FILE)
+        self.collections_window.connect(
+            "close-request", lambda *_: setattr(self, "collections_window", None)
+        )
+        self.collections_window.present()
+
+    def on_button_statistics_clicked(self, _widget):
+        existing_window = getattr(self, "statistics_window", None)
+        if existing_window is not None and existing_window.get_visible():
+            existing_window.present()
+            return
+
+        games = load_json_file(GAMES_JSON, [])
+        for game in games:
+            if game.get("runner") == "Steam":
+                game["playtime"] = get_steam_app_playtime_minutes(
+                    game.get("path", ""), game.get("steam_user") or None
+                ) * 60
+
+        history_path = os.path.join(
+            FAUGUS_LAUNCHER_SHARE_DIR, "session-history.jsonl"
+        )
+        self.statistics_window = StatisticsWindow(self, games, history_path)
+        self.statistics_window.connect(
+            "close-request", lambda *_: setattr(self, "statistics_window", None)
+        )
+        self.statistics_window.present()
+
+    def on_button_storage_clicked(self, _widget):
+        existing_window = getattr(self, "storage_window", None)
+        if existing_window is not None and existing_window.get_visible():
+            existing_window.present()
+            return
+        games = load_json_file(GAMES_JSON, [])
+        self.storage_window = StorageWindow(self, games, BACKUP_DIR, LOGS_DIR)
+        self.storage_window.connect(
+            "close-request", lambda *_: setattr(self, "storage_window", None)
+        )
+        self.storage_window.present()
+
+    def on_button_session_center_clicked(self, _widget):
+        existing_window = getattr(self, "session_center_window", None)
+        if existing_window is not None and existing_window.get_visible():
+            existing_window.present()
+            return
+        games = load_json_file(GAMES_JSON, [])
+        self.session_center_window = SessionCenterWindow(
+            self,
+            RUNNING_GAMES,
+            games,
+            self.play_sessions,
+            on_stop=self.stop_session_from_center,
+        )
+        self.session_center_window.connect(
+            "close-request", lambda *_: setattr(self, "session_center_window", None)
+        )
+        self.session_center_window.present()
+
+    def stop_session_from_center(self, gameid):
+        """Stop one session from the explicitly opened Session Center."""
+        self.stop_running_game(gameid)
+        self.running.pop(gameid, None)
+        self.processes.pop(gameid, None)
+        self.play_sessions.pop(gameid, None)
+        self.save_running()
+        self.update_icon()
+        self.update_overview_panel()
 
     def on_window_file_drop(self, drop_target, value, x, y):
         files = value.get_files()
@@ -5126,7 +5747,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             base_gameid = format_title(title)
             title_formatted = unique_gameid(base_gameid, self._existing_gameids())
             if title_formatted != base_gameid:
-                print(f"Faugus Launcher: game ID '{base_gameid}' already in use, assigned '{title_formatted}'")
+                print(f"{PRODUCT_NAME}: game ID '{base_gameid}' already in use, assigned '{title_formatted}'")
 
             addapp_bat = f"{os.path.dirname(expand_path(path))}/faugus-{title_formatted}.bat"
 
@@ -6337,7 +6958,7 @@ class Settings(Gtk.Dialog):
 
         label_version = Gtk.Label()
         label_version.set_markup(
-            '<a href="https://github.com/Faugus/faugus-launcher/releases/tag/{0}">Faugus {0}</a>'.format(VERSION)
+            '<a href="https://github.com/scriptotaku/larp-launcher/releases/tag/{0}">{1} {0}</a>'.format(VERSION, PRODUCT_NAME)
         )
         label_version.set_use_markup(True)
         label_version.set_halign(Gtk.Align.START)
@@ -7087,7 +7708,7 @@ class Settings(Gtk.Dialog):
         set_file_chooser_start_folder(filechooser, "restore_backup")
 
         zip_filter = Gtk.FileFilter()
-        zip_filter.set_name(_("Faugus Backup files"))
+        zip_filter.set_name(_(f"{PRODUCT_NAME} backup files"))
         zip_filter.add_pattern("*.tar")
         zip_filter.add_pattern("*.zip")
         filechooser.add_filter(zip_filter)
@@ -7103,7 +7724,7 @@ class Settings(Gtk.Dialog):
 
             if not os.path.isfile(zip_file):
                 self.show_warning_dialog_settings(
-                    self, _("This is not a valid Faugus backup file."), False, lambda ok: None)
+                    self, _(f"This is not a valid {PRODUCT_NAME} backup file."), False, lambda ok: None)
                 return
 
             from faugus.backup import RestoreWindow, restore_legacy_flat
@@ -7142,7 +7763,7 @@ class Settings(Gtk.Dialog):
                     shutil.rmtree(temp_dir, ignore_errors=True)
                     restore_dialog.discard()
                     self.show_warning_dialog_settings(
-                        self, _("This is not a valid Faugus backup file."), False, lambda ok: None)
+                        self, _(f"This is not a valid {PRODUCT_NAME} backup file."), False, lambda ok: None)
                     return False
 
                 manifest_path = os.path.join(temp_dir, "manifest.json")
@@ -7350,6 +7971,16 @@ class Game:
         wayland="",
         wow64="",
         gpu="",
+        source="",
+        source_id="",
+        source_fingerprint="",
+        launch_uri="",
+        imported_at="",
+        favorite=False,
+        tags=None,
+        notes="",
+        rating=0,
+        performance_preset="",
     ):
         self.gameid = gameid
         self.title = title
@@ -7389,6 +8020,20 @@ class Game:
         self.wayland = wayland
         self.wow64 = wow64
         self.gpu = gpu
+        self.source = source
+        self.source_id = source_id
+        self.source_fingerprint = source_fingerprint
+        self.launch_uri = launch_uri
+        self.imported_at = imported_at
+        self.favorite = favorite
+        self.tags = list(tags or [])
+        self.notes = notes
+        try:
+            self.rating = max(0, min(5, int(rating or 0)))
+        except (TypeError, ValueError):
+            self.rating = 0
+        self.performance_preset = performance_preset
+        self.missing_executable = is_missing_executable(self)
 
 
 class DuplicateDialog(Gtk.Dialog):

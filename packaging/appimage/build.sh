@@ -13,7 +13,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$SCRIPT_DIR"
 
 APP_ID="io.github.Faugus.faugus-launcher"
-REPO_URL="https://github.com/Faugus/faugus-launcher"
+REPO_URL="https://github.com/scriptotaku/larp-launcher"
 VERSION="$TAG-$PKGREL"
 ARCH=$(uname -m)
 
@@ -24,7 +24,7 @@ MESON_BUILD_DIR="$BUILD_ROOT/build"
 APPDIR="$BUILD_ROOT/AppDir"
 TOOLS_DIR="$SCRIPT_DIR/.appimage-tools"
 APPIMAGETOOL="$TOOLS_DIR/appimagetool-$ARCH.AppImage"
-OUTPUT="$SCRIPT_DIR/Faugus-$VERSION-$ARCH.AppImage"
+OUTPUT="$SCRIPT_DIR/Larp-Launcher-$VERSION-$ARCH.AppImage"
 
 for cmd in meson ninja python3 curl tar msgfmt; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -39,7 +39,7 @@ if ! python3 -m pip --version >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "This AppImage bundles Faugus's own Python code and its pure-Python"
+echo "This AppImage bundles Larp Launcher's own Python code and its pure-Python"
 echo "pip dependencies (plus psutil, which ships ABI-stable wheels). It relies on the host system for Python 3, GTK4,"
 echo "libadwaita, libmanette, PyGObject and Pillow,"
 echo "since anything with a compiled extension is tied to the host's"
@@ -81,7 +81,7 @@ python3 -m pip install --target="$VENDOR_DIR" --no-compile \
 
 DESKTOP_SRC="$APPDIR/usr/share/applications/$APP_ID.desktop"
 ICON_SVG_SRC="$APPDIR/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg"
-ICON_PNG_SRC="$SOURCE_DIR/assets/faugus-launcher-raster.png"
+ICON_PNG_SRC="$SOURCE_DIR/assets/larp-launcher.png"
 
 cp "$DESKTOP_SRC" "$APPDIR/$APP_ID.desktop"
 cp "$ICON_SVG_SRC" "$APPDIR/$APP_ID.svg"

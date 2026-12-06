@@ -9,6 +9,7 @@ from pathlib import Path
 IS_FLATPAK = 'FLATPAK_ID' in os.environ or os.path.exists('/.flatpak-info')
 APPIMAGE_PATH = os.environ.get('APPIMAGE')
 APP_ID = 'io.github.Faugus.faugus-launcher'
+PRODUCT_NAME = 'Larp Launcher'
 TRAY_BUS_NAME = f'{APP_ID}.Tray'
 TRAY_OBJECT_PATH = '/io/github/Faugus/faugus_launcher/Tray'
 TRAY_INTERFACE = 'io.github.Faugus.Tray'
@@ -155,13 +156,13 @@ LSFGVK_NATIVE_PATHS = [
 _LSFGVK_CANDIDATES = LSFGVK_FLATPAK_PATHS if IS_FLATPAK else LSFGVK_NATIVE_PATHS
 LSFGVK_PATH = next((p for p in _LSFGVK_CANDIDATES if p.exists()), _LSFGVK_CANDIDATES[-1])
 
-FAUGUS_PNG = PathManager.get_icon('io.github.Faugus.faugus-launcher.svg') if IS_FLATPAK else PathManager.get_icon('faugus-launcher.svg')
+FAUGUS_PNG = PathManager.get_icon('larp-launcher.png')
 
-FAUGUS_PNG_RASTER = PathManager.get_asset('faugus-launcher-raster.png')
+FAUGUS_PNG_RASTER = PathManager.get_asset('larp-launcher.png')
 COVERS_DIR = PathManager.user_data('faugus-launcher/covers')
 BANNERS_DIR = PathManager.user_data('faugus-launcher/banners')
 BACKUP_DIR = PathManager.user_data("faugus-launcher/games-backup")
-FAUGUS_MONO_ICON = PathManager.get_icon('faugus-mono.svg')
+FAUGUS_MONO_ICON = PathManager.get_icon('larp-launcher.png')
 EAC_DIR = PathManager.user_data("faugus-launcher/components/eac")
 BE_DIR = PathManager.user_data("faugus-launcher/components/be")
 DOWNLOAD_DIR = PathManager.user_data('faugus-launcher/components')
@@ -177,6 +178,7 @@ PRESETS_FILE = PathManager.user_data('faugus-launcher/presets.json')
 LATEST_GAMES = PathManager.user_state('faugus-launcher/latest-games.json')
 RECENT_RUN_FILES = PathManager.user_state('faugus-launcher/recent-run-files.json')
 CATEGORIES_FILE = PathManager.user_data('faugus-launcher/categories.json')
+COLLECTIONS_FILE = PathManager.user_data('faugus-launcher/collections.json')
 CUSTOM_ORDER = PathManager.user_data('faugus-launcher/custom-order.json')
 FAUGUS_LAUNCHER_SHARE_DIR = PathManager.user_data('faugus-launcher')
 FAUGUS_LAUNCHER_STATE_DIR = PathManager.user_state('faugus-launcher')

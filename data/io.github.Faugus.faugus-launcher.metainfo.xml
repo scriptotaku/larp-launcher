@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.Faugus.faugus-launcher</id>
-  <name>Faugus</name>
+  <name>Larp Launcher</name>
   <developer id="io.github.faugus">
-    <name>Faugus</name>
+    <name>Larp Launcher contributors</name>
   </developer>
-  <summary>A simple and lightweight app for running games using UMU-Launcher</summary>
-  <url type="homepage">https://github.com/Faugus/faugus-launcher</url>
+  <summary>A simple and lightweight launcher for Windows and Linux games using UMU-Launcher</summary>
+  <url type="homepage">https://github.com/scriptotaku/larp-launcher</url>
   <url type="donation">https://ko-fi.com/faugus</url>
-  <url type="bugtracker">https://github.com/Faugus/faugus-launcher/issues</url>
-  <url type="vcs-browser">https://github.com/Faugus/faugus-launcher</url>
+  <url type="bugtracker">https://github.com/scriptotaku/larp-launcher/issues</url>
+  <url type="vcs-browser">https://github.com/scriptotaku/larp-launcher</url>
   <project_license>MIT</project_license>
   <metadata_license>CC0-1.0</metadata_license>
   <branding>
@@ -17,7 +17,7 @@
     <color type="primary" scheme_preference="dark">#00334E</color>
   </branding>
   <description>
-    <p>Faugus is a simple and lightweight application for running Windows games using UMU-Launcher.</p>
+    <p>Larp Launcher is a simple and lightweight application for running Windows and Linux games using UMU-Launcher.</p>
     <p>Main Features:</p>
     <ul>
       <li>Play Windows games using Proton</li>

@@ -67,6 +67,8 @@ class ConfigManager:
             'sort': 'alpha',
             'category': 'all',
             'steam-user': 'all',
+            'import-folders': [],
+            'setup-complete': 'False',
         }
 
         self.config = {}
