@@ -117,6 +117,7 @@ CONTROL_HELP: Mapping[str, ControlHelp] = {
     "downloads": ControlHelp("Downloads", "View active and completed downloads", None, "Tools"),
     "settings": ControlHelp("Settings", "Configure appearance, behavior, and launch options", "Ctrl+,", "Tools"),
     "refresh": ControlHelp("Refresh library", "Rescan game sources and update metadata", "Ctrl+R", "Library"),
+    "surprise": ControlHelp("Surprise me", "Choose a playable game at random", None, "Library"),
     "fullscreen": ControlHelp("Fullscreen", "Toggle fullscreen mode", "Alt+Enter", "Window"),
     "view-grid": ControlHelp("Grid view", "Show games as cover art cards", "G", "View"),
     "view-list": ControlHelp("List view", "Show games in a compact list", "L", "View"),

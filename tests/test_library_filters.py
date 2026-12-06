@@ -12,6 +12,7 @@ class LibraryFilterTests(unittest.TestCase):
             runner="Steam",
             tags=["Co-op", "Dwarves"],
             category=["Multiplayer"],
+            platform=["Windows", "Linux"],
             notes="Play with friends on Friday",
             rating=4,
             favorite=True,
@@ -28,6 +29,7 @@ class LibraryFilterTests(unittest.TestCase):
     def test_structured_filters(self):
         self.assertTrue(game_matches_query(self.game, "source:steam tag:co-op is:favorite"))
         self.assertTrue(game_matches_query(self.game, "runner:steam category:multi"))
+        self.assertTrue(game_matches_query(self.game, "platform:linux is:played"))
         self.assertTrue(game_matches_query(self.game, "rating:4"))
         self.assertFalse(game_matches_query(self.game, "rating:2"))
         self.assertFalse(game_matches_query(self.game, "source:heroic"))
@@ -37,6 +39,7 @@ class LibraryFilterTests(unittest.TestCase):
         self.assertTrue(game_matches_query(self.game, "is:imported"))
         fresh = SimpleNamespace(title="New Game", source="", playtime=0, last_played=None)
         self.assertTrue(game_matches_query(fresh, "is:never-played"))
+        self.assertFalse(game_matches_query(fresh, "is:played"))
         self.assertFalse(game_matches_query(fresh, "is:imported"))
 
     def test_missing_view_ignores_steam_app_ids(self):

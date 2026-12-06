@@ -3,6 +3,7 @@
 import colorsys
 import filecmp
 import json
+import random
 import shutil
 import subprocess
 import sys
@@ -5870,6 +5871,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             (_("Open statistics"), _("Review playtime and session trends"), self.on_button_statistics_clicked),
             (_("Open settings"), _("Tune appearance, runners, and behavior"), self.on_button_settings_clicked),
             (_("Show launch queue"), _("Review or clear games queued to play next"), lambda _widget: self.show_launch_queue()),
+            (_("Surprise me"), _("Pick a playable game and launch it immediately"), lambda _widget: self.surprise_me()),
             (
                 _("Toggle fullscreen"),
                 _("Switch between windowed and fullscreen mode"),
@@ -5900,6 +5902,23 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         palette.connect("closed", on_palette_closed)
         self.command_palette = palette
         palette.popup()
+
+    def surprise_me(self):
+        """Choose a playable game for users who want a quick recommendation."""
+        candidates = [
+            game for game in getattr(self, "games", [])
+            if not getattr(game, "hidden", False)
+            and not getattr(game, "missing_executable", False)
+        ]
+        if not candidates:
+            if hasattr(self, "empty_state"):
+                self.empty_state.set_text(_("No playable games are available yet."))
+                self.empty_state.set_visible(True)
+                getattr(self, "empty_state_card", self.empty_state).set_visible(True)
+            return False
+        game = random.choice(candidates)
+        self.on_button_play_clicked(game=game)
+        return True
 
     def on_button_settings_clicked(self, widget):
 
