@@ -56,4 +56,3 @@ def build_cockpit(game, diagnostics=(), launch_command=""):
             ("Resolved command", _display(launch_command)),
         )),
     )
-

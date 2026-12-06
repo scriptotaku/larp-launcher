@@ -55,4 +55,3 @@ def diff_snapshots(before, after):
         elif before[path] != after[path]:
             changes.append(WatchChange(path, "changed", before[path], after[path]))
     return changes
-

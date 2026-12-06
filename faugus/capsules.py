@@ -97,4 +97,3 @@ def read_capsule(path):
         except (KeyError, UnicodeDecodeError, ValueError) as error:
             raise ValueError("The capsule game definition is invalid.") from error
     return {"manifest": manifest, "game": definition}
-

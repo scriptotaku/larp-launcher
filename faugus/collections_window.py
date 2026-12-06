@@ -92,7 +92,6 @@ class CollectionsWindow(Gtk.Window):
         self._reload()
         if self.on_changed:
             self.on_changed(self.collections)
-
     def _remove_collection(self, _button, name):
         self.collections = [item for item in self.collections if item.name.casefold() != name.casefold()]
         try:
@@ -104,4 +103,3 @@ class CollectionsWindow(Gtk.Window):
         self._reload()
         if self.on_changed:
             self.on_changed(self.collections)
-

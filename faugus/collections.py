@@ -78,4 +78,3 @@ def upsert_collection(collections, name, query):
 
 def collection_games(collection, games):
     return [game for game in games or () if game_matches_query(game, collection.query)]
-
