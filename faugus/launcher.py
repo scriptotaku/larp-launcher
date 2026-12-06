@@ -1928,6 +1928,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         adjustment = Gtk.Adjustment(value=self.cover_size, lower=50, upper=100, step_increment=10, page_increment=10, page_size=0)
         self.scale_zoom = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment)
         self.scale_zoom.set_size_request(150, -1)
+        self.scale_zoom.set_tooltip_text(_("Adjust cover size"))
         self.scale_zoom.set_draw_value(True)
         self.scale_zoom.set_value_pos(Gtk.PositionType.LEFT)
         self.scale_zoom.set_digits(0)
@@ -7763,6 +7764,9 @@ class Settings(Gtk.Dialog):
         self.combobox_runner = IdComboBox()
 
         self.button_proton_manager = Gtk.Button(label=_("Proton Manager"))
+        self.button_proton_manager.set_tooltip_text(
+            _("Download compatibility runners and inspect local runner readiness")
+        )
         self.button_proton_manager.connect("clicked", self.on_button_proton_manager_clicked)
 
         self.label_miscellaneous = Gtk.Label(label=_("Miscellaneous"))
