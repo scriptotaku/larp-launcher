@@ -408,10 +408,20 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             .empty-state {
                 padding: 22px 28px;
                 border-radius: 16px;
-                background-color: alpha(@window_bg_color, 0.78);
-                border: 1px solid alpha(@theme_fg_color, 0.12);
                 font-size: 15px;
-                font-weight: 600;
+                font-weight: 650;
+                color: alpha(@theme_fg_color, 0.82);
+            }
+            .empty-state-card {
+                min-width: 390px;
+                padding: 28px 34px;
+                border-radius: 22px;
+                background-image: linear-gradient(145deg,
+                    alpha(@accent_bg_color, 0.18),
+                    alpha(@window_bg_color, 0.92) 55%,
+                    alpha(@window_bg_color, 0.80));
+                border: 1px solid alpha(@accent_bg_color, 0.28);
+                box-shadow: 0 16px 40px alpha(black, 0.28);
             }
             .dashboard-card {
                 border-radius: 14px;
@@ -1966,11 +1976,27 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.empty_state.set_margin_start(24)
         self.empty_state.set_margin_end(24)
         self.empty_state.add_css_class("empty-state")
+        self.empty_state_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.empty_state_card.add_css_class("empty-state-card")
+        self.empty_state_card.set_halign(Gtk.Align.CENTER)
+        self.empty_state_card.set_valign(Gtk.Align.CENTER)
+        self.empty_state_card.append(new_icon_image("larp-launcher.svg", 48))
+        self.empty_state_card.append(self.empty_state)
+        empty_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        empty_actions.set_halign(Gtk.Align.CENTER)
+        empty_add = Gtk.Button(label=_("Add a game"))
+        empty_add.add_css_class("suggested-action")
+        empty_add.set_tooltip_text(_("Create your first Larp Launcher game entry"))
+        empty_add.connect("clicked", self.on_button_add_clicked)
+        empty_import = Gtk.Button(label=_("Import libraries"))
+        empty_import.set_tooltip_text(_("Scan Steam, Lutris, Heroic, or a folder for games"))
+        empty_import.connect("clicked", self.on_button_import_clicked)
+        empty_actions.append(empty_add)
+        empty_actions.append(empty_import)
+        self.empty_state_card.append(empty_actions)
         self.flowbox_overlay = Gtk.Overlay()
         self.flowbox_overlay.set_child(self.flowbox)
-        self.flowbox_overlay.add_overlay(self.empty_state)
-        self.empty_state.set_halign(Gtk.Align.CENTER)
-        self.empty_state.set_valign(Gtk.Align.CENTER)
+        self.flowbox_overlay.add_overlay(self.empty_state_card)
         self.flowbox.connect("keynav-failed", self.on_flowbox_keynav_failed)
         self._last_flowbox_keyval = None
         flowbox_keyval_tracker = Gtk.EventControllerKey()
@@ -5363,7 +5389,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.games = sorted(self.games, key=lambda x: x.title.lower())
         self.update_library_header()
         if hasattr(self, "empty_state"):
-            self.empty_state.set_visible(not self.games)
+            empty_visible = not self.games
+            self.empty_state.set_visible(empty_visible)
+            getattr(self, "empty_state_card", self.empty_state).set_visible(empty_visible)
 
         if self.carrousel_active():
             self.render_carrousel()
@@ -5418,12 +5446,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         query = self.entry_search.get_text().strip() if hasattr(self, "entry_search") else ""
         if visible:
             empty_state.set_visible(False)
+            getattr(self, "empty_state_card", empty_state).set_visible(False)
         elif query or (getattr(self, "games", None) and self.current_category != _("All")):
             empty_state.set_text(_("No games match the current filters."))
             empty_state.set_visible(True)
+            getattr(self, "empty_state_card", empty_state).set_visible(True)
         else:
             empty_state.set_text(_("No games yet. Use Add or Import libraries to build your collection."))
             empty_state.set_visible(True)
+            getattr(self, "empty_state_card", empty_state).set_visible(True)
         return False
 
     def schedule_zoom_apply(self):
