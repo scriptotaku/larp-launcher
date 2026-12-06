@@ -49,6 +49,8 @@ from faugus.setup_wizard import SetupWizard, setup_needed
 from faugus.log_filter import filter_log_text, log_match_count
 from faugus.library_watch import snapshot_roots, diff_snapshots
 from faugus.launch_queue import dequeue, enqueue, normalize_queue, remove as remove_from_queue
+from faugus.prefix_tools import build_prefix_terminal_command, inspect_prefix, prefix_environment
+from faugus.save_backups import create_save_backup, plan_save_backup
 
 VERSION = "2.6.1"
 
@@ -349,6 +351,18 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.action_context_queue_clear = Gio.SimpleAction.new("context-queue-clear", None)
         self.action_context_queue_clear.connect("activate", self.on_context_menu_queue_clear)
         self.add_action(self.action_context_queue_clear)
+
+        self.action_context_prefix_terminal = Gio.SimpleAction.new("context-prefix-terminal", None)
+        self.action_context_prefix_terminal.connect("activate", self.on_context_menu_prefix_terminal)
+        self.add_action(self.action_context_prefix_terminal)
+
+        self.action_context_prefix_health = Gio.SimpleAction.new("context-prefix-health", None)
+        self.action_context_prefix_health.connect("activate", self.on_context_menu_prefix_health)
+        self.add_action(self.action_context_prefix_health)
+
+        self.action_context_save_backup = Gio.SimpleAction.new("context-save-backup", None)
+        self.action_context_save_backup.connect("activate", self.on_context_menu_save_backup)
+        self.add_action(self.action_context_save_backup)
 
         self.action_context_edit = Gio.SimpleAction.new("context-edit", None)
         self.action_context_edit.connect("activate", self.on_context_menu_edit)
@@ -3210,6 +3224,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         if show_prefix_location:
             actions_section.append(_("Open prefix location"), "win.context-prefix-location")
+            actions_section.append(_("Open prefix terminal"), "win.context-prefix-terminal")
+            actions_section.append(_("Check prefix health"), "win.context-prefix-health")
+
+        actions_section.append(_("Back up save files"), "win.context-save-backup")
 
         if supports_logs:
             actions_section.append(_("Show logs"), "win.context-show-logs")
@@ -4175,6 +4193,47 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
     def on_context_menu_prefix_location(self, action, param):
         self.context_menu.popdown()
         subprocess.Popen(["xdg-open", self.current_prefix])
+
+    def on_context_menu_prefix_terminal(self, action, param):
+        if self.context_menu:
+            self.context_menu.popdown()
+        if not self.current_prefix or not os.path.isdir(self.current_prefix):
+            return
+        command = build_prefix_terminal_command(self.current_prefix)
+        if command:
+            subprocess.Popen(
+                command,
+                cwd=self.current_prefix,
+                env=prefix_environment(self.current_prefix, subprocess_env()),
+            )
+
+    def on_context_menu_prefix_health(self, action, param):
+        if self.context_menu:
+            self.context_menu.popdown()
+        report = inspect_prefix(self.current_prefix)
+        status = "healthy" if report["complete"] else "incomplete"
+        print(
+            f"Prefix {status}: {report['path']} "
+            f"({', '.join(report['present']) or 'no standard files detected'})"
+        )
+
+    def on_context_menu_save_backup(self, action, param):
+        if self.context_menu:
+            self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        plan = plan_save_backup(vars(game), prefix=expand_path(game.prefix))
+        if not plan.has_saves:
+            print(f"No save files found for {game.title}: {'; '.join(plan.warnings)}")
+            return
+        safe_title = "".join(char if char.isalnum() or char in "-_" else "_" for char in game.title)
+        destination = Path(SAVE_BACKUP_DIR) / f"{safe_title or game.gameid}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.tar.gz"
+        try:
+            create_save_backup(plan, destination)
+            print(f"Save backup created: {destination}")
+        except (OSError, ValueError) as error:
+            print(f"Save backup failed for {game.title}: {error}")
 
     def run_file_in_prefix(self, game, file_run):
         prefix = expand_path(game.prefix)
@@ -8045,6 +8104,8 @@ class Game:
         notes="",
         rating=0,
         performance_preset="",
+        launch_profile="",
+        save_paths=None,
     ):
         self.gameid = gameid
         self.title = title
@@ -8097,6 +8158,8 @@ class Game:
         except (TypeError, ValueError):
             self.rating = 0
         self.performance_preset = performance_preset
+        self.launch_profile = launch_profile
+        self.save_paths = list(save_paths or [])
         self.missing_executable = is_missing_executable(self)
 
 

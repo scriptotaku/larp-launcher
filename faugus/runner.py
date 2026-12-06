@@ -23,6 +23,7 @@ from faugus.steam_setup import IS_STEAM_FLATPAK
 from faugus.migration import fix_legacy_shortcut_icons
 from faugus.statistics import SessionHistory, SessionRecord
 from faugus.path_manager import PRODUCT_NAME
+from faugus.launch_profiles import resolve_profile
 
 GLib.set_prgname("io.github.Faugus.faugus-launcher")
 
@@ -973,6 +974,8 @@ class FaugusRun:
 
 
 def build_launch_command(game):
+    profile_catalog = load_json_file(LAUNCH_PROFILES_FILE, {})
+    game = resolve_profile(game, profile_catalog)
     gameid = game.get("gameid", "")
     path = expand_path(game.get("path", ""))
     prefix = expand_path(game.get("prefix", ""))
@@ -1023,6 +1026,9 @@ def build_launch_command(game):
         command_parts.append("NO_SLEEP=1")
     if discord_rpc:
         command_parts.append("DISCORD_RPC=1")
+    for key, value in (game.get("environment") or {}).items():
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(key)):
+            command_parts.append(f"{key}={shlex.quote(str(value))}")
     if runner:
         if runner == "Linux-Native":
             if disable_umu:

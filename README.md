@@ -17,7 +17,36 @@ instructions will be added when the first release is ready.
 - Use performance presets, launch diagnostics, compatibility checks, and log
   filtering.
 - Create game capsules and prefix snapshots for safer sharing and recovery.
+- Reuse named launch profiles for runner, prefix, arguments, toggles, and
+  environment variables.
+- Check a Wine prefix from its context menu, open a terminal with `WINEPREFIX`
+  set, and create timestamped save-file backups.
 - Inspect storage, relink moved games, and monitor imported library folders.
+
+## Launch profiles and save backups
+
+Profiles are optional and keep the normal game settings unchanged. Create
+`launch-profiles.json` in Larp Launcher's user data directory with either this
+shape:
+
+```json
+{
+  "profiles": {
+    "Gamescope": {
+      "runner": "GE-Proton",
+      "launch_arguments": "--fullscreen",
+      "environment": {"MANGOHUD": "1"}
+    }
+  }
+}
+```
+
+Set a game's `launch_profile` to `Gamescope` in its saved game definition. Only
+known launch fields and valid environment-variable names are accepted. From a
+game's context menu, **Back up save files** checks declared `save_paths` first,
+then looks for folders named after the game in common Wine save locations. The
+archive is written below the launcher's private `save-backups` data directory
+and includes a small manifest.
 
 ## Build from source
 
