@@ -27,7 +27,7 @@ class _Widget:
 class UiDesignTests(unittest.TestCase):
     def test_design_tokens_expose_a_consistent_spacing_scale(self):
         self.assertEqual(TOKENS.spacing, (4, 8, 12, 16, 20, 24, 32))
-        self.assertEqual(TOKENS.color("accent"), "#e58f9b")
+        self.assertEqual(TOKENS.color("accent"), "#e0a24b")
         with self.assertRaises(KeyError):
             TOKENS.color("not-a-color")
 

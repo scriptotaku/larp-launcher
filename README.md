@@ -71,6 +71,21 @@ meson compile -C builddir
 sudo meson install -C builddir
 ```
 
+For a per-user install that appears in Ryoku's application search without
+administrator access, use a user-local prefix:
+
+```bash
+meson setup build-user . --prefix="$HOME/.local"
+meson compile -C build-user
+meson install -C build-user
+update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
+```
+
+After that, search for **Larp Launcher** in the application manager. The entry
+uses the installed `faugus-launcher` wrapper, so it does not depend on the
+terminal's current directory. If the icon does not appear immediately, restart
+the application search once so it refreshes the user desktop database.
+
 To run directly from the checkout:
 
 ```bash

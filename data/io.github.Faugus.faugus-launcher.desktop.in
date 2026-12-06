@@ -2,6 +2,9 @@
 Type=Application
 Name=Larp Launcher
 Comment=Manage and play your Windows and Linux games easily
+Keywords=Games;Launcher;Proton;Wine;Steam;Library;
+StartupNotify=true
+DBusActivatable=false
 Comment[pt_BR]=Gerencie e jogue seus jogos de Windows e Linux facilmente
 Comment[ru]=Управляйте играми для Windows и Linux и легко запускайте их
 Exec=@EXEC@ %f

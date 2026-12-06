@@ -23,22 +23,25 @@ class DesignTokens:
     and prevents one view from mutating another view's visual language.
     """
 
-    ink: str = "#f8f1ee"
-    ink_muted: str = "#c8b8b5"
-    ink_subtle: str = "#998b89"
-    canvas: str = "#160e10"
-    canvas_raised: str = "#211619"
-    surface: str = "#2b1d20"
-    surface_hover: str = "#38272a"
-    surface_active: str = "#493034"
-    outline: str = "#53393d"
-    outline_strong: str = "#79525a"
-    accent: str = "#e58f9b"
-    accent_strong: str = "#ffacb7"
-    accent_ink: str = "#28151a"
-    success: str = "#9bc8a5"
-    warning: str = "#e9c185"
-    danger: str = "#ee9292"
+    # A neutral graphite canvas with warm amber actions.  Keeping the shared
+    # palette independent from the desktop accent avoids the launcher drifting
+    # into a purple/pink look on systems whose theme uses those defaults.
+    ink: str = "#f3eee3"
+    ink_muted: str = "#b8b4aa"
+    ink_subtle: str = "#8f918e"
+    canvas: str = "#101315"
+    canvas_raised: str = "#181c1f"
+    surface: str = "#20262a"
+    surface_hover: str = "#293137"
+    surface_active: str = "#344048"
+    outline: str = "#3b464d"
+    outline_strong: str = "#56616a"
+    accent: str = "#e0a24b"
+    accent_strong: str = "#f5c66d"
+    accent_ink: str = "#19140c"
+    success: str = "#88c39a"
+    warning: str = "#e4b85d"
+    danger: str = "#e98478"
     space_1: int = 4
     space_2: int = 8
     space_3: int = 12

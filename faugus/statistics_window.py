@@ -6,7 +6,7 @@ from datetime import datetime
 
 import gi
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import Gtk, GLib
 
 from faugus.statistics import SessionHistory, build_game_activity, build_statistics, export_statistics
 from faugus.play_goals import goal_summary
@@ -129,6 +129,7 @@ class StatisticsWindow(Gtk.Window):
         self.games = [dict(game) for game in games]
         self.history = SessionHistory(history_path)
         self.activity_window = None
+        self.clear_pending = False
 
         header = Gtk.HeaderBar()
         title = Gtk.Label(label="Statistics")
@@ -139,11 +140,13 @@ class StatisticsWindow(Gtk.Window):
         export_button.set_tooltip_text("Export a JSON snapshot of your local session history")
         export_button.connect("clicked", self._export)
         header.pack_start(export_button)
-        clear_button = Gtk.Button(label="Clear history")
-        clear_button.add_css_class("destructive-action")
-        clear_button.set_tooltip_text("Remove recorded sessions; lifetime game playtime is preserved")
-        clear_button.connect("clicked", self._confirm_clear)
-        header.pack_end(clear_button)
+        self.clear_button = Gtk.Button(label="Clear history")
+        self.clear_button.add_css_class("destructive-action")
+        self.clear_button.set_tooltip_text(
+            "Remove recorded sessions; lifetime game playtime is preserved"
+        )
+        self.clear_button.connect("clicked", self._confirm_clear)
+        header.pack_end(self.clear_button)
         self.set_titlebar(header)
 
         self.scrolled = Gtk.ScrolledWindow()
@@ -356,25 +359,27 @@ class StatisticsWindow(Gtk.Window):
         chooser.show()
 
     def _confirm_clear(self, _button):
-        dialog = Gtk.MessageDialog(
-            transient_for=self,
-            modal=True,
-            text="Clear recorded session history?",
-            secondary_text=(
-                "This removes detailed charts and sessions. Lifetime playtime "
-                "stored with each game is not changed."
-            ),
-        )
-        dialog.add_buttons(
-            "Cancel", Gtk.ResponseType.CANCEL,
-            "Clear history", Gtk.ResponseType.ACCEPT,
-        )
+        # Keep this destructive action in the existing statistics window.  A
+        # modal MessageDialog is especially disruptive on tiling compositors,
+        # so use a deliberate two-click confirmation in the header instead.
+        if not self.clear_pending:
+            self.clear_pending = True
+            self.clear_button.set_label("Confirm clear")
+            self.message.set_text(
+                "Click Confirm clear again to remove recorded sessions. "
+                "Lifetime playtime is preserved."
+            )
 
-        def response(message, response_id):
-            if response_id == Gtk.ResponseType.ACCEPT:
-                self.history.clear()
-                self._reload()
-            message.destroy()
+            def reset_confirmation():
+                if self.clear_pending:
+                    self.clear_pending = False
+                    self.clear_button.set_label("Clear history")
+                return GLib.SOURCE_REMOVE
 
-        dialog.connect("response", response)
-        dialog.present()
+            GLib.timeout_add_seconds(5, reset_confirmation)
+            return
+
+        self.clear_pending = False
+        self.history.clear()
+        self.clear_button.set_label("Clear history")
+        self._reload()
