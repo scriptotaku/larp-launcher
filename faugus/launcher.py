@@ -4081,7 +4081,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.label_library_favorites = stat_chip(_("Favorites"))
         self.label_library_playing = stat_chip(_("Playing"), running=True)
         self.label_library_playtime = stat_chip(_("Playtime"))
-        self.button_queue = Gtk.MenuButton(label=_("Queue"))
+        # The queue popover is built and presented manually by
+        # ``show_launch_queue``.  A regular button is the correct GTK4
+        # control here: ``Gtk.MenuButton`` has no ``clicked`` signal and
+        # therefore crashes during application startup when connected to it.
+        self.button_queue = Gtk.Button(label=_("Queue"))
         self.button_queue.add_css_class("library-queue-button")
         self.button_queue.set_tooltip_text(_("View and manage your launch queue"))
         self.button_queue.connect("clicked", lambda *_: self.show_launch_queue())
