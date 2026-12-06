@@ -158,6 +158,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         print(f"{PRODUCT_NAME} {VERSION}")
 
         self.fullscreen_activated = False
+        self._startup_window_state_applied = False
+        self.connect("notify::fullscreened", self._sync_fullscreen_state)
         self.system_tray = False
         self.mono_icon = False
 
@@ -689,11 +691,6 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if self.interface_mode == "List":
             self.setup_interface()
         else:
-            if self.startup_window_size == "Maximized":
-                self.maximize()
-            if self.startup_window_size == "Fullscreen":
-                self.fullscreen()
-                self.fullscreen_activated = True
             self.setup_interface(True)
 
         right_click = Gtk.GestureClick()
@@ -1609,14 +1606,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         return True
 
     def setup_interface(self, is_big=False):
-        if is_big:
-            self.set_default_size(1280, 720)
-            self.set_resizable(True)
-            if self.startup_window_size == "Remember":
-                self.set_default_size(self.window_width, self.window_height)
-        else:
-            self.set_default_size(-1, 610)
-            self.set_resizable(False)
+        # Every interface mode uses a real, resizable application window.  The
+        # old List-mode natural-size window could be as small as ~950x610 and
+        # made the launcher look like a detached panel on larger desktops.
+        self.set_default_size(1280, 720)
+        self.set_resizable(True)
+        if self.startup_window_size == "Remember":
+            self.set_default_size(self.window_width, self.window_height)
 
         self.stack_main = Gtk.Stack()
         self.stack_main.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
@@ -2135,6 +2131,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.disconnect_by_func(on_first_map)
             surface = self.get_surface()
 
+            if not self._startup_window_state_applied:
+                self._startup_window_state_applied = True
+                # Apply fullscreen/maximized after the surface is mapped.  Some
+                # compositors ignore these requests when made during __init__.
+                GLib.idle_add(self.apply_startup_window_state)
+
             attempts = {"n": 0}
 
             def grab_initial_focus():
@@ -2163,6 +2165,35 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         key_controller = Gtk.EventControllerKey()
         key_controller.connect("key-pressed", self.on_key_press_event)
         self.add_controller(key_controller)
+
+    def _is_fullscreen(self):
+        try:
+            return bool(self.get_property("fullscreened"))
+        except (AttributeError, TypeError):
+            return bool(self.fullscreen_activated)
+
+    def _sync_fullscreen_state(self, *_args):
+        self.fullscreen_activated = self._is_fullscreen()
+
+    def apply_startup_window_state(self):
+        state = (self.startup_window_size or "").strip().strip('"')
+        if state == "Maximized":
+            self.maximize()
+        elif state == "Fullscreen":
+            self.fullscreen()
+            self.fullscreen_activated = True
+        else:
+            self._sync_fullscreen_state()
+        return GLib.SOURCE_REMOVE
+
+    def toggle_fullscreen(self):
+        if self._is_fullscreen():
+            self.unfullscreen()
+            self.fullscreen_activated = False
+        else:
+            self.fullscreen()
+            self.fullscreen_activated = True
+        return True
 
     def carrousel_visible_games(self):
         search_text = self.entry_search.get_text().lower() if hasattr(self, 'entry_search') else ''
@@ -4979,17 +5010,14 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             except Exception:
                 return False
 
-        if keyval == Gdk.KEY_Return and state & Gdk.ModifierType.ALT_MASK:
-            if self.interface_mode != "List":
-                if self.fullscreen_activated:
-                    self.fullscreen_activated = False
-                    self.unfullscreen()
-                else:
-                    self.fullscreen_activated = True
-                    self.fullscreen()
-                return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and state & Gdk.ModifierType.ALT_MASK:
+            return self.toggle_fullscreen()
 
         if keyval == Gdk.KEY_Escape:
+            if self._is_fullscreen():
+                self.unfullscreen()
+                self.fullscreen_activated = False
+                return True
             self.show_power_menu(self)
             return True
 
@@ -4997,7 +5025,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not game:
             return False
 
-        if not self.carrousel_active() and not self.flowbox.get_selected_children()[0].is_focus():
+        selected_children = self.flowbox.get_selected_children()
+        if not self.carrousel_active() and (
+            not selected_children or not selected_children[0].is_focus()
+        ):
             return False
 
         if keyval == Gdk.KEY_Return:
@@ -5043,9 +5074,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.sort_enabled = cfg.config.get('sort-enabled', 'False') == 'True'
         self.header_bar = cfg.config.get('header-bar', 'False') == 'True'
         self.hide_title_bar = cfg.config.get('hide-title-bar', 'False') == 'True'
-        self.startup_window_size = cfg.config.get('startup-window-size', '')
-        self.window_width = int(cfg.config.get('width', 1280))
-        self.window_height = int(cfg.config.get('height', 720))
+        self.startup_window_size = cfg.config.get('startup-window-size', '').strip('"')
+        try:
+            self.window_width = max(800, int(cfg.config.get('width', 1280)))
+        except (TypeError, ValueError):
+            self.window_width = 1280
+        try:
+            self.window_height = max(600, int(cfg.config.get('height', 720)))
+        except (TypeError, ValueError):
+            self.window_height = 720
         self.cover_size = int(cfg.config.get('cover-size', 100))
         self.grid_position = cfg.config.get('grid-position', 'Middle').strip('"')
         self.grid_orientation = cfg.config.get('grid-orientation', 'Vertical').strip('"')
@@ -7909,8 +7946,6 @@ class Settings(Gtk.Dialog):
         active_id = combobox.get_active_id()
 
         covers_or_carrousel = active_id in ("Covers", "Carrousel")
-        not_list = active_id != "List"
-
         covers_carrousel_tip = _("Covers or Carrousel mode")
 
         labels_zoom_tips = {
@@ -7951,10 +7986,12 @@ class Settings(Gtk.Dialog):
         self.entry_grid_max_children.set_sensitive(grid_or_covers and self.checkbox_grid_max_children.get_active())
         self.checkbox_grid_max_children.set_tooltip_text(None if grid_or_covers else grid_covers_tip)
 
-        self.label_startup_window_size.set_sensitive(not_list)
-        self.combobox_startup_window_size.set_sensitive(not_list)
+        # Window state applies to every interface, including List mode.  List
+        # used to disable this control because it forced a small fixed window.
+        self.label_startup_window_size.set_sensitive(True)
+        self.combobox_startup_window_size.set_sensitive(True)
         self.combobox_startup_window_size.set_tooltip_text(
-            _("Alt+Enter toggles fullscreen") if not_list else covers_carrousel_grid_tip
+            _("Alt+Enter toggles fullscreen")
         )
 
     def on_checkbox_steamgriddb_toggled(self, checkbox):
