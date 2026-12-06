@@ -247,6 +247,96 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 font-size: 12px;
                 opacity: 0.72;
             }
+            .overview-hero {
+                padding: 3px 8px 3px 8px;
+            }
+            .overview-cover {
+                min-width: 88px;
+                min-height: 132px;
+                border-radius: 10px;
+                box-shadow: 0 7px 18px alpha(black, 0.35);
+            }
+            .library-header {
+                margin: 14px 22px 6px 22px;
+                padding: 14px 18px;
+                border: 1px solid alpha(@theme_fg_color, 0.12);
+                border-radius: 18px;
+                background-image: linear-gradient(110deg,
+                    alpha(@accent_bg_color, 0.18),
+                    alpha(@window_bg_color, 0.82) 48%,
+                    alpha(@window_bg_color, 0.68));
+                box-shadow: 0 8px 28px alpha(black, 0.22);
+            }
+            .library-identity {
+                min-width: 220px;
+            }
+            .brand-mark {
+                min-width: 48px;
+                min-height: 48px;
+                padding: 8px;
+                border-radius: 15px;
+                background-image: linear-gradient(145deg,
+                    alpha(@accent_bg_color, 0.95),
+                    alpha(@theme_selected_bg_color, 0.45));
+                box-shadow: 0 5px 16px alpha(@accent_bg_color, 0.30);
+            }
+            .brand-kicker {
+                font-size: 10px;
+                font-weight: 800;
+                letter-spacing: 1.4px;
+                color: alpha(@theme_fg_color, 0.62);
+            }
+            .brand-title {
+                font-size: 22px;
+                font-weight: 850;
+                letter-spacing: 0.2px;
+            }
+            .brand-subtitle {
+                font-size: 12px;
+                color: alpha(@theme_fg_color, 0.66);
+            }
+            .library-stat-chip {
+                min-width: 64px;
+                padding: 7px 8px;
+                border-radius: 12px;
+                background-color: alpha(@theme_fg_color, 0.075);
+                border: 1px solid alpha(@theme_fg_color, 0.09);
+            }
+            .library-stat-value {
+                font-size: 17px;
+                font-weight: 800;
+            }
+            .library-stat-label {
+                font-size: 10px;
+                font-weight: 700;
+                color: alpha(@theme_fg_color, 0.60);
+            }
+            .library-stat-chip.running {
+                background-color: alpha(@success_color, 0.14);
+                border-color: alpha(@success_color, 0.34);
+            }
+            .launcher-toolbar {
+                margin: 5px 12px 12px 12px;
+                padding: 7px;
+                border: 1px solid alpha(@theme_fg_color, 0.11);
+                border-radius: 15px;
+                background-color: alpha(@window_bg_color, 0.74);
+                box-shadow: 0 5px 18px alpha(black, 0.18);
+            }
+            window.main-window .main-control {
+                min-height: 38px;
+                border-radius: 11px;
+                border: 1px solid alpha(@theme_fg_color, 0.10);
+                font-weight: 700;
+            }
+            window.main-window entry.main-control {
+                padding-left: 13px;
+                padding-right: 13px;
+            }
+            window.main-window .main-control:focus-visible {
+                border-color: alpha(@accent_bg_color, 0.78);
+                box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.22);
+            }
             .empty-state {
                 padding: 22px 28px;
                 border-radius: 16px;
@@ -1915,6 +2005,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         bottom_bar_key_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         bottom_bar_key_controller.connect("key-pressed", self.on_bottom_bar_key)
 
+        self.build_library_header()
+
         if is_big:
             self.main_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             self.stack_main.add_child(self.main_hbox)
@@ -1927,6 +2019,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             bottom_bar = Gtk.CenterBox(orientation=Gtk.Orientation.HORIZONTAL)
             self.bottom_bar = bottom_bar
+            bottom_bar.add_css_class("launcher-toolbar")
             bottom_bar.set_margin_top(5)
             bottom_bar.set_margin_bottom(10)
             bottom_bar.set_margin_start(10)
@@ -1966,11 +2059,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.box_bottom.add_controller(bottom_bar_key_controller)
 
             self.box_top = box_top
+            box_top.append(self.library_header)
             box_top.append(scroll_box)
             scroll_box.set_vexpand(True)
             self.arrange_action_buttons()
 
             grid_controls = Gtk.Grid()
+            grid_controls.add_css_class("launcher-toolbar")
             grid_controls.set_column_spacing(10)
             grid_controls.set_margin_bottom(10)
             grid_controls.set_margin_start(10)
@@ -3605,21 +3700,35 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         card_overlay.set_measure_overlay(card, True)
         box.append(card_overlay)
 
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        hero.add_css_class("overview-hero")
+        hero.set_halign(Gtk.Align.CENTER)
+        self.overview_cover = new_picture()
+        self.overview_cover.add_css_class("overview-cover")
+        self.overview_cover.set_size_request(88, 132)
+        self.overview_cover.set_content_fit(Gtk.ContentFit.COVER)
+        hero.append(self.overview_cover)
+        details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        details.set_valign(Gtk.Align.CENTER)
+        details.set_hexpand(True)
+        hero.append(details)
+        card.append(hero)
+
         self.label_overview_eyebrow = Gtk.Label(label=_("SELECTED GAME"))
         self.label_overview_eyebrow.add_css_class("overview-eyebrow")
         self.label_overview_eyebrow.set_halign(Gtk.Align.CENTER)
-        card.append(self.label_overview_eyebrow)
+        details.append(self.label_overview_eyebrow)
 
         self.label_overview_title = Gtk.Label()
         self.label_overview_title.add_css_class("overview-panel-title")
         self.label_overview_title.set_halign(Gtk.Align.CENTER)
         self.label_overview_title.set_ellipsize(Pango.EllipsizeMode.END)
-        card.append(self.label_overview_title)
+        details.append(self.label_overview_title)
 
         self.label_overview_status = Gtk.Label()
         self.label_overview_status.add_css_class("overview-panel-status")
         self.label_overview_status.set_halign(Gtk.Align.CENTER)
-        card.append(self.label_overview_status)
+        details.append(self.label_overview_status)
 
         stats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         stats_row.set_halign(Gtk.Align.CENTER)
@@ -3646,13 +3755,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.label_overview_last_played.add_css_class("overview-panel-stat")
         stats_row.append(self.label_overview_last_played)
 
-        card.append(stats_row)
+        details.append(stats_row)
 
         self.label_overview_tags = Gtk.Label()
         self.label_overview_tags.add_css_class("overview-panel-tags")
         self.label_overview_tags.set_halign(Gtk.Align.CENTER)
         self.label_overview_tags.set_ellipsize(Pango.EllipsizeMode.END)
-        card.append(self.label_overview_tags)
+        details.append(self.label_overview_tags)
 
         self.overview_panel = box
         self.connect_overview_panel_resize()
@@ -3766,13 +3875,90 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.top_bar_wrapper = self.auto_hide.wrap(Gtk.WindowHandle(child=top_bar) if self.titlebar_hidden() else top_bar, "top")
             self.box_top.prepend(self.top_bar_wrapper)
 
+    def build_library_header(self):
+        """Build the branded library masthead shared by every interface mode."""
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        header.add_css_class("library-header")
+        header.set_hexpand(True)
+        header.set_valign(Gtk.Align.CENTER)
+
+        identity = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        identity.add_css_class("library-identity")
+        identity.set_hexpand(True)
+
+        mark = Gtk.Box()
+        mark.add_css_class("brand-mark")
+        mark.set_valign(Gtk.Align.CENTER)
+        mark.append(new_icon_image("faugus-mono.svg", 32))
+        identity.append(mark)
+
+        copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        copy.set_valign(Gtk.Align.CENTER)
+        kicker = Gtk.Label(label=_("YOUR LIBRARY"), xalign=0)
+        kicker.add_css_class("brand-kicker")
+        copy.append(kicker)
+        title = Gtk.Label(label=PRODUCT_NAME, xalign=0)
+        title.add_css_class("brand-title")
+        copy.append(title)
+        subtitle = Gtk.Label(label=_("Everything you play, in one place"), xalign=0)
+        subtitle.add_css_class("brand-subtitle")
+        copy.append(subtitle)
+        identity.append(copy)
+        header.append(identity)
+
+        stats = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        stats.set_halign(Gtk.Align.END)
+        stats.set_valign(Gtk.Align.CENTER)
+
+        def stat_chip(label, running=False):
+            chip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            chip.add_css_class("library-stat-chip")
+            if running:
+                chip.add_css_class("running")
+            value = Gtk.Label(label="0", xalign=0.5)
+            value.add_css_class("library-stat-value")
+            value.set_halign(Gtk.Align.CENTER)
+            caption = Gtk.Label(label=label, xalign=0.5)
+            caption.add_css_class("library-stat-label")
+            caption.set_halign(Gtk.Align.CENTER)
+            chip.append(value)
+            chip.append(caption)
+            stats.append(chip)
+            return value
+
+        self.label_library_games = stat_chip(_("Games"))
+        self.label_library_favorites = stat_chip(_("Favorites"))
+        self.label_library_playing = stat_chip(_("Playing"), running=True)
+        self.label_library_playtime = stat_chip(_("Playtime"))
+        header.append(stats)
+        self.library_header = header
+        self.update_library_header()
+        return header
+
+    def update_library_header(self):
+        if not hasattr(self, "label_library_games"):
+            return
+        games = list(getattr(self, "games", []) or [])
+        favorites = sum(1 for game in games if getattr(game, "favorite", False))
+        playing = sum(1 for game in games if game.gameid in getattr(self, "running", {}))
+        total_playtime = sum(int(getattr(game, "playtime", 0) or 0) for game in games)
+        self.label_library_games.set_text(str(len(games)))
+        self.label_library_favorites.set_text(str(favorites))
+        self.label_library_playing.set_text(str(playing))
+        self.label_library_playtime.set_text(self.format_playtime(total_playtime) or _("0 min"))
+
     def arrange_main_content(self):
         if not hasattr(self, "carrousel_box") and self.carrousel_active():
             self.carrousel_box = self.build_carrousel_widget()
             self.carrousel_box.set_vexpand(False)
 
         overview_panel = getattr(self, "overview_panel", None)
-        for widget in (self.scroll_box, getattr(self, "carrousel_box", None), overview_panel):
+        for widget in (
+            self.scroll_box,
+            getattr(self, "carrousel_box", None),
+            overview_panel,
+            getattr(self, "library_header", None),
+        ):
             parent = widget.get_parent() if widget is not None else None
             if parent is not None:
                 parent.remove(widget)
@@ -3790,6 +3976,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.overview_panel = None
 
         scroll_box = self.scroll_box
+        self.right_vbox.append(self.library_header)
         if self.carrousel_active():
             self.right_vbox.append(self.wrap_content_with_position(self.carrousel_box, overview_panel))
         elif self.interface_mode in ("Covers", "Grid"):
@@ -3906,6 +4093,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         """)
 
     def update_overview_panel(self):
+        self.update_library_header()
         panel = getattr(self, 'overview_panel', None)
         if panel is None:
             return
@@ -3917,6 +4105,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         panel.set_visible(True)
         self.apply_overview_panel_width()
+        if hasattr(self, "overview_cover"):
+            cover_width, cover_height = self.cover_dimensions(42)
+            self.overview_cover.set_paintable(
+                self.get_cover_paintable(game, cover_width, cover_height)
+            )
         self.label_overview_title.set_text(game.title)
         self.label_overview_title.set_tooltip_text(game.title)
 
@@ -4882,6 +5075,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.games.append(game)
 
         self.games = sorted(self.games, key=lambda x: x.title.lower())
+        self.update_library_header()
         if hasattr(self, "empty_state"):
             self.empty_state.set_visible(not self.games)
 
