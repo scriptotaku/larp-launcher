@@ -4012,7 +4012,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         mark = Gtk.Box()
         mark.add_css_class("brand-mark")
         mark.set_valign(Gtk.Align.CENTER)
-        mark.append(new_icon_image("faugus-mono.svg", 32))
+        mark.append(new_icon_image("larp-launcher.svg", 36))
         identity.append(mark)
 
         copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
