@@ -19,8 +19,11 @@ instructions will be added when the first release is ready.
 - Create game capsules and prefix snapshots for safer sharing and recovery.
 - Reuse named launch profiles for runner, prefix, arguments, toggles, and
   environment variables.
+- Keep alternate executables such as editors, dedicated servers, and benchmark
+  tools under one game entry, each with its own arguments.
 - Check a Wine prefix from its context menu, open a terminal with `WINEPREFIX`
   set, and create timestamped save-file backups.
+- Copy resolved commands or export a Markdown compatibility report for support.
 - Inspect storage, relink moved games, and monitor imported library folders.
 
 ## Launch profiles and save backups
@@ -47,6 +50,10 @@ game's context menu, **Back up save files** checks declared `save_paths` first,
 then looks for folders named after the game in common Wine save locations. The
 archive is written below the launcher's private `save-backups` data directory
 and includes a small manifest.
+
+Alternate launch targets can be entered in the game metadata editor, one per
+line as `Name|relative/or/absolute/path|optional arguments`. They appear in the
+game context menu and launch through the same Proton/native runner pipeline.
 
 ## Build from source
 

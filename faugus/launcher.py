@@ -52,6 +52,7 @@ from faugus.launch_queue import dequeue, enqueue, normalize_queue, remove as rem
 from faugus.prefix_tools import build_prefix_terminal_command, inspect_prefix, prefix_environment
 from faugus.save_backups import create_save_backup, plan_save_backup
 from faugus.launch_profiles import profile_names
+from faugus.launch_targets import normalize_launch_targets
 
 VERSION = "2.6.1"
 
@@ -402,6 +403,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.action_context_copy_command = Gio.SimpleAction.new("context-copy-command", None)
         self.action_context_copy_command.connect("activate", self.on_context_menu_copy_command)
         self.add_action(self.action_context_copy_command)
+
+        self.action_context_target = Gio.SimpleAction.new(
+            "context-target", GLib.VariantType.new("s")
+        )
+        self.action_context_target.connect("activate", self.on_context_menu_target)
+        self.add_action(self.action_context_target)
 
         self.action_context_export_definition = Gio.SimpleAction.new(
             "context-export-definition", None
@@ -3219,6 +3226,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         actions_section.append_submenu(_("Performance preset"), performance_menu)
         actions_section.append(_("Launch diagnostics"), "win.context-diagnostics")
         actions_section.append(_("Copy launch command"), "win.context-copy-command")
+        launch_targets = normalize_launch_targets(getattr(game, "launch_targets", []))
+        if launch_targets and game.runner != "Steam":
+            target_menu = Gio.Menu()
+            for target in launch_targets:
+                item = Gio.MenuItem.new(target["name"], None)
+                item.set_action_and_target_value(
+                    "win.context-target", GLib.Variant.new_string(target["name"])
+                )
+                target_menu.append_item(item)
+            actions_section.append_submenu(_("Launch target"), target_menu)
         actions_section.append(_("Export game definition"), "win.context-export-definition")
         actions_section.append(_("Export game capsule"), "win.context-export-capsule")
         if show_prefix_location:
@@ -3923,7 +3940,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             self.select_first_child_when_ready()
 
-    def _save_user_metadata(self, game, favorite, tags, notes, rating=None, launch_profile=None, save_paths=None):
+    def _save_user_metadata(
+        self, game, favorite, tags, notes, rating=None, launch_profile=None,
+        save_paths=None, launch_targets=None,
+    ):
         data = load_json_file_or_none(GAMES_JSON)
         if data is None:
             return False
@@ -3937,6 +3957,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     item["launch_profile"] = str(launch_profile or "")
                 if save_paths is not None:
                     item["save_paths"] = list(save_paths or [])
+                if launch_targets is not None:
+                    item["launch_targets"] = normalize_launch_targets(launch_targets)
                 break
         else:
             return False
@@ -3949,6 +3971,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             game.launch_profile = str(launch_profile or "")
         if save_paths is not None:
             game.save_paths = list(save_paths or [])
+        if launch_targets is not None:
+            game.launch_targets = normalize_launch_targets(launch_targets)
         child = self.find_flowbox_child_for_game(game)
         if child is not None:
             child.label.set_text(f"★ {game.title}" if game.favorite else game.title)
@@ -3967,8 +3991,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not game:
             return
 
-        def save(favorite, tags, notes, rating, launch_profile, save_paths):
-            self._save_user_metadata(game, favorite, tags, notes, rating, launch_profile, save_paths)
+        def save(favorite, tags, notes, rating, launch_profile, save_paths, launch_targets):
+            self._save_user_metadata(
+                game, favorite, tags, notes, rating, launch_profile,
+                save_paths, launch_targets,
+            )
 
         profile_catalog = load_json_file(LAUNCH_PROFILES_FILE, {})
         self.metadata_window = GameMetadataWindow(
@@ -4050,6 +4077,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         command = build_launch_command(game_to_dict(game))
         self.get_clipboard().set_text(command)
         print(f"Launch command copied for {game.title}")
+
+    def on_context_menu_target(self, _action, param):
+        self.context_menu.popdown()
+        game = self.selected()
+        target_name = param.get_string() if param else ""
+        if not game or not target_name:
+            return
+        supports_logs = game.runner not in ("Steam", "Linux-Native")
+        self.on_button_play_clicked(None, game, with_logs=supports_logs, launch_target=target_name)
 
     def on_context_menu_export_definition(self, _action, _param):
         self.context_menu.popdown()
@@ -5222,7 +5258,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             if os.path.exists(autostart_path):
                 os.remove(autostart_path)
 
-    def on_button_play_clicked(self, widget=None, game=None, with_logs=False):
+    def on_button_play_clicked(self, widget=None, game=None, with_logs=False, launch_target=""):
         self.button_play.set_sensitive(False)
 
         def reenable():
@@ -5267,6 +5303,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             run_env = subprocess_env()
         if with_logs:
             cmd.append("--logs")
+        if launch_target:
+            cmd.extend(["--target", launch_target])
 
         if game.runner == "Steam":
             self.update_last_played(gameid)
@@ -8133,6 +8171,7 @@ class Game:
         performance_preset="",
         launch_profile="",
         save_paths=None,
+        launch_targets=None,
     ):
         self.gameid = gameid
         self.title = title
@@ -8187,6 +8226,7 @@ class Game:
         self.performance_preset = performance_preset
         self.launch_profile = launch_profile
         self.save_paths = list(save_paths or [])
+        self.launch_targets = normalize_launch_targets(launch_targets)
         self.missing_executable = is_missing_executable(self)
 
 

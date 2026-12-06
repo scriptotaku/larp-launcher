@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk
 
-from faugus.diagnostic_bundle import create_diagnostic_bundle
+from faugus.diagnostic_bundle import create_diagnostic_bundle, create_diagnostic_report
 from faugus.compatibility_cockpit import build_cockpit
 
 _ = gettext.gettext
@@ -120,6 +120,10 @@ class DiagnosticsWindow(Gtk.Window):
             bundle_button.set_halign(Gtk.Align.END)
             bundle_button.connect("clicked", self._export_bundle)
             root.append(bundle_button)
+            report_button = Gtk.Button(label=_("Export Markdown report"))
+            report_button.set_halign(Gtk.Align.END)
+            report_button.connect("clicked", self._export_report)
+            root.append(report_button)
             self.bundle_status = Gtk.Label(label="", xalign=0)
             self.bundle_status.set_wrap(True)
             root.append(self.bundle_status)
@@ -163,3 +167,32 @@ class DiagnosticsWindow(Gtk.Window):
         except (OSError, ValueError) as error:
             if hasattr(self, "bundle_status"):
                 self.bundle_status.set_text(_("Relink failed: {}" ).format(error))
+
+    def _export_report(self, _button):
+        chooser = Gtk.FileChooserNative(
+            title=_("Export Markdown report"),
+            transient_for=self,
+            modal=True,
+            action=Gtk.FileChooserAction.SAVE,
+            accept_label=_("Export"),
+            cancel_label=_("Cancel"),
+        )
+        chooser.set_current_name("larp-compatibility-report.md")
+
+        def response(dialog, response_id):
+            try:
+                if response_id == Gtk.ResponseType.ACCEPT:
+                    selected = dialog.get_file()
+                    path = selected.get_path() if selected is not None else None
+                    if path:
+                        create_diagnostic_report(
+                            path, self.bundle_game, self.diagnostics, self.launch_command
+                        )
+                        self.bundle_status.set_text(_("Markdown report exported."))
+            except OSError as error:
+                self.bundle_status.set_text(_("Export failed: {}" ).format(error))
+            finally:
+                dialog.destroy()
+
+        chooser.connect("response", response)
+        chooser.show()

@@ -13,6 +13,36 @@ MAX_LOG_BYTES = 5 * 1024 * 1024
 MAX_TOTAL_LOG_BYTES = 20 * 1024 * 1024
 
 
+def create_diagnostic_report(destination, game, diagnostics, launch_command):
+    """Write a human-readable Markdown compatibility report."""
+
+    destination = Path(destination).expanduser()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    game_data = {key: value for key, value in (game or {}).items() if key not in {"notes"}}
+    lines = [
+        "# Larp Launcher compatibility report",
+        "",
+        f"Generated: {datetime.now().astimezone().isoformat()}",
+        "",
+        "## Game",
+        "",
+    ]
+    for key in ("title", "gameid", "source", "runner", "path", "prefix", "launch_uri"):
+        value = str(game_data.get(key, "") or "").replace("\n", " ")
+        if value:
+            lines.append(f"- **{key}**: `{value}`")
+    lines.extend(("", "## Diagnostics", ""))
+    if diagnostics:
+        for item in diagnostics:
+            detail = f" — {item.detail}" if item.detail else ""
+            lines.append(f"- **{item.severity.upper()}** {item.title}{detail}")
+    else:
+        lines.append("- No diagnostics were recorded.")
+    lines.extend(("", "## Resolved launch command", "", "```text", str(launch_command or ""), "```", ""))
+    destination.write_text("\n".join(lines), encoding="utf-8")
+    return str(destination)
+
+
 def create_diagnostic_bundle(destination, game, diagnostics, launch_command, logs_root=None):
     """Write a support bundle without including game files or prefixes."""
 

@@ -24,6 +24,7 @@ from faugus.migration import fix_legacy_shortcut_icons
 from faugus.statistics import SessionHistory, SessionRecord
 from faugus.path_manager import PRODUCT_NAME
 from faugus.launch_profiles import resolve_profile
+from faugus.launch_targets import resolve_launch_target
 
 GLib.set_prgname("io.github.Faugus.faugus-launcher")
 
@@ -973,7 +974,8 @@ class FaugusRun:
         return False
 
 
-def build_launch_command(game):
+def build_launch_command(game, launch_target=""):
+    game = resolve_launch_target(game, launch_target)
     profile_catalog = load_json_file(LAUNCH_PROFILES_FILE, {})
     game = resolve_profile(game, profile_catalog)
     gameid = game.get("gameid", "")
@@ -1116,6 +1118,7 @@ def main():
     parser.add_argument("message", nargs='?')
     parser.add_argument("command", nargs='?', default=None)
     parser.add_argument("--game")
+    parser.add_argument("--target", default="")
     parser.add_argument("--pre-launch", default="")
     parser.add_argument("--post-launch", default="")
     parser.add_argument("--title", default="")
@@ -1142,6 +1145,7 @@ def main():
         if not game:
             return
 
+        game = resolve_launch_target(game, args.target)
         launch_options = build_launch_command(game)
         FaugusRun(launch_options, None, game.get("pre_launch", ""), game.get("post_launch", ""), args.game, with_logs=args.logs, title=game.get("title", ""), exe=game.get("path", "")).run()
     else:

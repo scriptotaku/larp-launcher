@@ -1,6 +1,7 @@
 import unittest
 
 from faugus.game_metadata import normalize_save_paths, normalize_tags
+from faugus.launch_targets import normalize_launch_targets
 
 
 class GameMetadataTests(unittest.TestCase):
@@ -18,6 +19,15 @@ class GameMetadataTests(unittest.TestCase):
         self.assertEqual(
             normalize_save_paths(" saves/one, saves/two, SAVES/ONE,  "),
             ["saves/one", "saves/two"],
+        )
+
+    def test_launch_targets_parse_editor_lines(self):
+        self.assertEqual(
+            normalize_launch_targets("Editor|bin/editor.exe|-safe\nEditor|other.exe\nPlay|play.exe"),
+            [
+                {"name": "Editor", "path": "bin/editor.exe", "arguments": "-safe"},
+                {"name": "Play", "path": "play.exe", "arguments": ""},
+            ],
         )
 
 

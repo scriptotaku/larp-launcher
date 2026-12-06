@@ -9,6 +9,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
+from faugus.launch_targets import format_launch_targets, normalize_launch_targets
+
 _ = gettext.gettext
 
 
@@ -110,6 +112,18 @@ class GameMetadataWindow(Gtk.Window):
         self.save_paths_entry.set_tooltip_text(_("Relative paths are resolved inside the Wine prefix"))
         root.append(self.save_paths_entry)
 
+        targets_label = Gtk.Label(label=_("Alternate launch targets (name|path|arguments)"))
+        targets_label.set_halign(Gtk.Align.START)
+        root.append(targets_label)
+        self.targets_view = Gtk.TextView()
+        self.targets_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.targets_view.set_monospace(True)
+        self.targets_view.set_vexpand(False)
+        self.targets_view.set_size_request(-1, 66)
+        self.targets_view.get_buffer().set_text(format_launch_targets(getattr(game, "launch_targets", [])))
+        self.targets_view.set_tooltip_text(_("One per line; paths are relative to the main executable folder"))
+        root.append(self.targets_view)
+
         notes_label = Gtk.Label(label=_("Notes"))
         notes_label.set_halign(Gtk.Align.START)
         root.append(notes_label)
@@ -137,6 +151,10 @@ class GameMetadataWindow(Gtk.Window):
         buffer_ = self.notes_view.get_buffer()
         notes = buffer_.get_text(buffer_.get_start_iter(), buffer_.get_end_iter(), True).strip()
         save_paths = normalize_save_paths(self.save_paths_entry.get_text())
+        targets_buffer = self.targets_view.get_buffer()
+        targets_text = targets_buffer.get_text(
+            targets_buffer.get_start_iter(), targets_buffer.get_end_iter(), True
+        )
         self.on_save(
             bool(self.favorite_switch.get_active()),
             normalize_tags(self.tags_entry.get_text()),
@@ -144,5 +162,6 @@ class GameMetadataWindow(Gtk.Window):
             int(self.rating_spin.get_value()),
             self.profile_entry.get_text().strip(),
             save_paths,
+            normalize_launch_targets(targets_text),
         )
         self.close()

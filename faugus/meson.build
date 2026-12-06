@@ -25,6 +25,7 @@ py.install_sources(
   'library_watch.py',
   'launch_queue.py',
   'launch_profiles.py',
+  'launch_targets.py',
   'log_filter.py',
   'launcher.py',
   'main_screen_nav.py',

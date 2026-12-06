@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from types import SimpleNamespace
 
-from faugus.diagnostic_bundle import create_diagnostic_bundle
+from faugus.diagnostic_bundle import create_diagnostic_bundle, create_diagnostic_report
 from faugus.diagnostics import Diagnostic
 
 
@@ -37,6 +37,21 @@ class DiagnosticBundleTests(unittest.TestCase):
             destination = os.path.join(root, "bundle.zip")
             create_diagnostic_bundle(destination, {}, [], "", os.path.join(root, "missing"))
             self.assertTrue(zipfile.is_zipfile(destination))
+
+    def test_markdown_report_excludes_notes_and_contains_diagnostics(self):
+        with tempfile.TemporaryDirectory() as root:
+            destination = os.path.join(root, "report.md")
+            create_diagnostic_report(
+                destination,
+                {"title": "Example", "runner": "Proton", "notes": "private"},
+                [Diagnostic("warning", "Prefix missing", "/prefix/example")],
+                "umu-run /games/example.exe",
+            )
+            with open(destination, encoding="utf-8") as handle:
+                report = handle.read()
+            self.assertIn("# Larp Launcher compatibility report", report)
+            self.assertIn("Prefix missing", report)
+            self.assertNotIn("private", report)
 
 
 if __name__ == "__main__":

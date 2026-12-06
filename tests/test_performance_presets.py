@@ -38,6 +38,18 @@ class PerformancePresetTests(unittest.TestCase):
         self.assertIn("NO_SLEEP=1", command)
         self.assertIn("PROTON_USE_WOW64=1", command)
 
+    def test_named_launch_target_reaches_runner_command(self):
+        game = {
+            "gameid": "demo",
+            "path": "/tmp/game/main.exe",
+            "prefix": "/tmp/prefix",
+            "runner": "Linux-Native",
+            "launch_targets": [{"name": "Editor", "path": "tools/editor.exe", "arguments": "-safe"}],
+        }
+        command = build_launch_command(game, "Editor")
+        self.assertIn("/tmp/game/tools/editor.exe", command)
+        self.assertIn("-safe", command)
+
 
 if __name__ == "__main__":
     unittest.main()

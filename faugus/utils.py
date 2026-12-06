@@ -1872,7 +1872,7 @@ GAME_FIELDS = [
     "steam_user", "disable_umu", "runtime", "last_played", "discord_rpc",
     "wayland", "wow64", "gpu",
     "source", "source_id", "source_fingerprint", "launch_uri", "imported_at",
-    "favorite", "tags", "notes", "rating", "performance_preset", "launch_profile", "save_paths",
+    "favorite", "tags", "notes", "rating", "performance_preset", "launch_profile", "save_paths", "launch_targets",
 ]
 
 
@@ -1899,7 +1899,7 @@ def prepare_game_kwargs(data):
     defaults = {f: "" for f in GAME_FIELDS}
     defaults.update({"playtime": 0, "hidden": False, "no_sleep": False,
                      "category": False, "favorite": False, "tags": [], "notes": "",
-                     "rating": 0, "save_paths": []})
+                     "rating": 0, "save_paths": [], "launch_targets": []})
     return {f: data.get(f, defaults[f]) for f in GAME_FIELDS}
 
 
