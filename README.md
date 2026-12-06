@@ -1,174 +1,80 @@
 # Larp Launcher
-A simple and lightweight app for running Windows games using [UMU-Launcher](https://github.com/Open-Wine-Components/umu-launcher)
 
-Contributions and bug reports are welcome through the public GitHub repository.
+Larp Launcher is a Linux game library and Proton manager. It brings games from
+Steam, Heroic, Bottles, Lutris, desktop files, and local folders into one
+library, then helps you launch, organize, troubleshoot, and back up them.
 
-# Installation
+This project is in private development. Installation packages and public release
+instructions will be added when the first release is ready.
 
-## Larp Launcher distribution
+## What it can do
 
-The project keeps the upstream-compatible `faugus-launcher` application ID and
-runtime paths so existing installations can migrate safely. Release automation
-builds an AppImage and native packages from tagged releases. The Arch package
-metadata is ready for a future `larp-launcher` AUR package; Flatpak publication
-can follow once the public repository has a release and a Flathub submission.
-
-## Arch-based distributions (AUR)
-```
-yay -S --noconfirm faugus-launcher
-```
-
-## Fedora / Nobara (Copr)
-```
-sudo dnf -y copr enable faugus/faugus-launcher
-sudo dnf -y install faugus-launcher
-```
-
-## Debian-based distributions
-### PPA (Ubuntu, Mint, KDE Neon...)
-```
-sudo dpkg --add-architecture i386
-sudo add-apt-repository -y ppa:faugus/faugus-launcher
-sudo apt update
-sudo apt install -y faugus-launcher
-```
-### .deb package
-```
-sudo dpkg --add-architecture i386
-sudo apt update
-sudo apt install -y wget
-mkdir -p ~/faugus-launcher
-wget -P ~/faugus-launcher https://github.com/scriptotaku/larp-launcher/releases/download/2.6.1/faugus-launcher_2.6.1-1_all.deb
-sudo apt install -y ~/faugus-launcher/*.deb
-sudo rm -r ~/faugus-launcher
-```
-
-## [Flatpak](https://flathub.org/apps/io.github.Faugus.faugus-launcher)
-### Installation:
-```
-flatpak install flathub io.github.Faugus.faugus-launcher
-```
-### Running:
-```
-flatpak run io.github.Faugus.faugus-launcher
-```
-### MangoHud installation:
-```
-flatpak install org.freedesktop.Platform.VulkanLayer.MangoHud/x86_64/26.08
-```
-### Important permissions:
-```
-# Allow Larp Launcher to detect Steam users and games
-sudo flatpak override io.github.Faugus.faugus-launcher --filesystem=~/.var/app/com.valvesoftware.Steam/
-sudo flatpak override io.github.Faugus.faugus-launcher --talk-name=org.freedesktop.Flatpak
-
-# Allow Steam to run Larp Launcher shortcuts
-sudo flatpak override com.valvesoftware.Steam --talk-name=org.freedesktop.Flatpak
-
-# Allow Steam to see Larp Launcher game icons
-sudo flatpak override com.valvesoftware.Steam --filesystem=~/.var/app/io.github.Faugus.faugus-launcher/config/faugus-launcher/
-sudo flatpak override com.valvesoftware.Steam --filesystem=~/.config/faugus-launcher/
-```
+- Import games from common Linux launchers and local folders.
+- Launch Windows games with UMU/Proton and manage Proton runners.
+- Organize a library with favorites, collections, categories, tags, notes, and
+  search.
+- Track playtime, sessions, streaks, recent activity, and launcher statistics.
+- Use performance presets, launch diagnostics, compatibility checks, and log
+  filtering.
+- Create game capsules and prefix snapshots for safer sharing and recovery.
+- Inspect storage, relink moved games, and monitor imported library folders.
 
 ## Build from source
-```
-meson setup builddir --prefix=/usr
-cd builddir
-ninja
-sudo ninja install
-```
-### Dependencies:
-```
+
+Install the system dependencies for your distribution first:
+
+```text
 meson ninja pygobject requests pillow vdf psutil icoextract gtk4 libadwaita libmanette
 ```
 
-# Usage
-[![YouTube](http://i.ytimg.com/vi/Ay6C2f55Pc8/hqdefault.jpg)](https://www.youtube.com/watch?v=Ay6C2f55Pc8)
+Then build and install:
 
-# Information
-### Default prefixes location
-```
-~/Faugus/
-```
-
-### Protons location
-```
-~/.local/share/Steam/compatibilitytools.d/
+```bash
+meson setup builddir --prefix=/usr
+meson compile -C builddir
+sudo meson install -C builddir
 ```
 
-### Themes location
-Native and Flatpak.
-```
-~/.themes
-```
-Native. Flatpak needs permission.
-```
-~/.local/share/themes
-```
-```
-sudo flatpak override io.github.Faugus.faugus-launcher --filesystem=xdg-data/themes:ro
+To run directly from the checkout:
+
+```bash
+python -m faugus.launcher
 ```
 
-Native only.
+The internal Python package and application ID retain their upstream-compatible
+names so existing launcher data can migrate safely. The user-facing product is
+Larp Launcher.
+
+## GitHub API access
+
+The Proton Manager and runner entries labeled “Latest” read release metadata
+from GitHub. GitHub allows about 60 unauthenticated requests per hour. If you
+use those features often, you can optionally provide a fine-grained GitHub
+token with no repository permissions:
+
+```bash
+export GITHUB_TOKEN='github_pat_...'
+python -m faugus.launcher
 ```
-/usr/share/themes
+
+Set the variable only in the environment that starts Larp Launcher. Do not put
+tokens in this repository, in the README, or in a global shell configuration.
+An authenticated token raises the limit to roughly 5,000 requests per hour.
+
+## Data and backups
+
+Game definitions, playtime history, logs, capsules, and prefix snapshots are
+stored locally. The launcher includes diagnostics, storage inspection, and
+backup tools so you can review what will be copied before making a backup.
+
+## Development
+
+Run the test suite from the repository root:
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py'
+python -m compileall -q faugus tests
 ```
 
-### GitHub API limit
-The Proton Manager and the "Latest" runners look up releases through the GitHub API, which allows 60 requests an hour without a token. Set `GITHUB_TOKEN` in the environment Larp Launcher starts with (not in Global Environment Variables) to a GitHub access token to raise this to 5,000 an hour. A fine-grained token with no permissions is enough.
-
-### Gamepad mapping
-| Action        | Playstation | Xbox     |
-|---------------|-------------|----------|
-| Confirm       | Cross       | A        |
-| Cancel        | Circle      | B        |
-| Game menu     | Triangle    | Y        |
-| Kill          | Square      | X        |
-| Add game/app  | L1          | LB       |
-| Settings      | R1          | RB       |
-| Power options | Options     | Menu     |
-
-# Translations
-[![Translation status](https://hosted.weblate.org/widget/faugus-launcher/faugus-launcher/svg-badge.svg)](https://hosted.weblate.org/engage/faugus-launcher/)
-
-Translations are managed on [Weblate](https://hosted.weblate.org/projects/faugus-launcher/faugus-launcher/) — Sign in, pick your language, and translate directly in the browser.
-
-# Screenshots
-
-<details>
-<summary><b>Main window</b></summary>
-<br>
-
-**List**
-<br><img src="screenshots/main-list.png">
-
-**Grid**
-<br><img src="screenshots/main-grid.png">
-
-**Covers**
-<br><img src="screenshots/main-covers.png">
-
-**Carrousel**
-<br><img src="screenshots/main-carrousel.png">
-
-</details>
-
-<details>
-<summary><b>Add/Edit game</b></summary>
-<br>
-<img src="screenshots/add-main.png">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<img src="screenshots/add-tool.png">
-</details>
-
-<details>
-<summary><b>Settings</b></summary>
-<br>
-<img src="screenshots/settings-general.png">
-<br>
-<img src="screenshots/settings-interface.png">
-</details>
-
-<details>
-<summary><b>Proton Manager</b></summary>
-<br>
-<img src="screenshots/proton-manager.png">
-</details>
+Issues, packaging notes, and release documentation will be opened when the
+project is ready for public development.

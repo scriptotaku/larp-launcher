@@ -69,6 +69,7 @@ class ConfigManager:
             'steam-user': 'all',
             'import-folders': [],
             'setup-complete': 'False',
+            'launch-queue': '[]',
         }
 
         self.config = {}

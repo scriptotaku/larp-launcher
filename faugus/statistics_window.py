@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from faugus.statistics import SessionHistory, build_game_activity, build_statistics
+from faugus.play_goals import goal_summary
 
 
 def format_duration(seconds):
@@ -150,6 +151,7 @@ class StatisticsWindow(Gtk.Window):
     def _reload(self):
         sessions = self.history.load()
         snapshot = build_statistics(sessions, self.games)
+        weekly_goal = goal_summary(snapshot.last_7_days_seconds)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         content.set_margin_top(18)
         content.set_margin_bottom(24)
@@ -171,6 +173,13 @@ class StatisticsWindow(Gtk.Window):
         card_data = (
             ("Lifetime playtime", format_duration(snapshot.lifetime_total_seconds)),
             ("Last 30 days", format_duration(snapshot.last_30_days_seconds)),
+            (
+                "Weekly goal",
+                f"{format_duration(weekly_goal['seconds'])} / "
+                f"{format_duration(weekly_goal['goal_seconds'])}"
+                if not weekly_goal["completed"]
+                else "Complete",
+            ),
             ("Recorded sessions", str(snapshot.session_count)),
             ("Current streak", f"{snapshot.current_streak_days} days"),
             ("Average session", format_duration(snapshot.average_session_seconds)),

@@ -2,6 +2,7 @@
 
 import colorsys
 import filecmp
+import json
 import shutil
 import subprocess
 import sys
@@ -47,6 +48,7 @@ from faugus.bulk_edit_window import BulkEditWindow
 from faugus.setup_wizard import SetupWizard, setup_needed
 from faugus.log_filter import filter_log_text, log_match_count
 from faugus.library_watch import snapshot_roots, diff_snapshots
+from faugus.launch_queue import dequeue, enqueue, normalize_queue, remove as remove_from_queue
 
 VERSION = "2.6.1"
 
@@ -157,6 +159,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.current_prefix = None
         self.games = []
+        self.launch_queue = []
 
         self.processes = {}
         self.play_sessions = {}
@@ -338,6 +341,14 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.action_context_play = Gio.SimpleAction.new("context-play", None)
         self.action_context_play.connect("activate", self.on_context_menu_play)
         self.add_action(self.action_context_play)
+
+        self.action_context_queue = Gio.SimpleAction.new("context-queue", None)
+        self.action_context_queue.connect("activate", self.on_context_menu_queue)
+        self.add_action(self.action_context_queue)
+
+        self.action_context_queue_clear = Gio.SimpleAction.new("context-queue-clear", None)
+        self.action_context_queue_clear.connect("activate", self.on_context_menu_queue_clear)
+        self.add_action(self.action_context_queue_clear)
 
         self.action_context_edit = Gio.SimpleAction.new("context-edit", None)
         self.action_context_edit.connect("activate", self.on_context_menu_edit)
@@ -3173,6 +3184,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         favorite_label = _("Remove favorite") if game.favorite else _("Add favorite")
         actions_section.append(favorite_label, "win.context-favorite")
+        queue_label = _("Remove from launch queue") if game.gameid in self.launch_queue else _("Add to launch queue")
+        actions_section.append(queue_label, "win.context-queue")
+        if self.launch_queue:
+            actions_section.append(_("Clear launch queue"), "win.context-queue-clear")
         actions_section.append(_("Tags and notes"), "win.context-metadata")
         performance_menu = Gio.Menu()
         for preset_name in PRESETS:
@@ -3808,6 +3823,32 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if game:
             supports_logs = game.runner not in ("Steam", "Linux-Native")
             self.on_button_play_clicked(None, game, with_logs=supports_logs)
+
+    def _save_launch_queue(self):
+        cfg = ConfigManager()
+        cfg.set_value("launch-queue", json.dumps(normalize_queue(self.launch_queue)))
+        cfg.save_config()
+
+    def on_context_menu_queue(self, action, param):
+        if self.context_menu:
+            self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        known_ids = [item.gameid for item in self.games if hasattr(item, "gameid")]
+        if game.gameid in self.launch_queue:
+            self.launch_queue = remove_from_queue(self.launch_queue, game.gameid)
+        else:
+            self.launch_queue = enqueue(self.launch_queue, game.gameid, known_ids)
+        self._save_launch_queue()
+        self.update_icon()
+
+    def on_context_menu_queue_clear(self, action, param):
+        if self.context_menu:
+            self.context_menu.popdown()
+        self.launch_queue = []
+        self._save_launch_queue()
+        self.update_icon()
 
     def on_context_menu_edit(self, action, param):
         self.context_menu.popdown()
@@ -4566,6 +4607,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.sort = cfg.config.get('sort', '')
         self.category = cfg.config.get('category', '')
         self.steam_user = cfg.config.get('steam-user', 'all')
+        try:
+            persisted_queue = json.loads(cfg.config.get('launch-queue', '[]'))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            persisted_queue = []
+        self.launch_queue = normalize_queue(persisted_queue)
 
     def load_games(self):
         schedule_malloc_trim()
@@ -5176,6 +5222,21 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             if elapsed:
                 self.update_last_played(gameid, playtime=session[1] + int(elapsed))
 
+    def _launch_next_queued_game(self):
+        if self.running or not self.launch_queue:
+            return False
+        game_id, remaining = dequeue(self.launch_queue)
+        self.launch_queue = remaining
+        self._save_launch_queue()
+        game_object = next(
+            (item for item in self.games if getattr(item, "gameid", None) == game_id),
+            None,
+        )
+        if game_object:
+            supports_logs = game_object.runner not in ("Steam", "Linux-Native")
+            self.on_button_play_clicked(None, game_object, with_logs=supports_logs)
+        return False
+
     def on_exit(self, pid, status, game):
         self.running.pop(game, None)
         self.processes.pop(game, None)
@@ -5195,6 +5256,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 pass
 
             GLib.idle_add(self.flowbox.invalidate_sort)
+
+        if not self.running and self.launch_queue:
+            GLib.idle_add(self._launch_next_queued_game)
 
         GLib.idle_add(self.update_icon)
         GLib.idle_add(self.update_overview_panel)

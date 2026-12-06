@@ -7,4 +7,3 @@ packaging/appimage/appimage-build/
 packaging/appimage/.appimage-tools/
 packaging/appimage/*.AppImage
 dist/
-.github/
