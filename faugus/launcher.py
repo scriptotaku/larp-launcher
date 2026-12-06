@@ -7426,7 +7426,8 @@ class Settings(Gtk.Dialog):
         apply_titlebar_preference(self)
         hide_dialog_action_area(self)
         self.set_modal(True)
-        self.set_resizable(False)
+        self.set_default_size(920, 720)
+        self.set_resizable(True)
 
         self.parent = parent
         self.modified = False
@@ -8109,6 +8110,10 @@ class Settings(Gtk.Dialog):
                 button.set_active(True)
             else:
                 button.set_group(first_settings_tab_button)
+            button.set_tooltip_text(
+                _("Paths, runners, services, and backups") if name == "general"
+                else _("Layout, theme, colors, and display behavior")
+            )
             button.connect(
                 "toggled",
                 lambda btn, n=name: self.view_stack.set_visible_child_name(n) if btn.get_active() else None,
