@@ -27,6 +27,7 @@ class DiagnosticsWindow(Gtk.Window):
         root.set_margin_bottom(18)
         root.set_margin_start(18)
         root.set_margin_end(18)
+        root.add_css_class("diagnostics-window")
         self.set_child(root)
         self.bundle_game = bundle_game
         self.logs_root = logs_root
@@ -40,6 +41,7 @@ class DiagnosticsWindow(Gtk.Window):
             for section in build_cockpit(bundle_game, diagnostics, launch_command):
                 heading = Gtk.Label(label=section.title, xalign=0)
                 heading.add_css_class("heading")
+                heading.add_css_class("metadata-section-heading")
                 cockpit_box.append(heading)
                 for key, value in section.values:
                     row = Gtk.Box(spacing=10)
@@ -63,6 +65,8 @@ class DiagnosticsWindow(Gtk.Window):
         for diagnostic in diagnostics:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             row.add_css_class("card")
+            row.add_css_class("diagnostic-row")
+            row.add_css_class(str(diagnostic.severity or "info"))
             row.set_margin_top(4)
             row.set_margin_bottom(4)
             row.set_margin_start(4)

@@ -54,12 +54,20 @@ class GameMetadataWindow(Gtk.Window):
         root.set_margin_bottom(18)
         root.set_margin_start(18)
         root.set_margin_end(18)
+        root.add_css_class("metadata-window")
         self.set_child(root)
 
         heading = Gtk.Label(label=game.title)
         heading.add_css_class("title-2")
         heading.set_halign(Gtk.Align.START)
         root.append(heading)
+
+        def section_heading(text):
+            label = Gtk.Label(label=text, xalign=0)
+            label.add_css_class("metadata-section-heading")
+            root.append(label)
+
+        section_heading(_("Presentation"))
 
         favorite_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         favorite_label = Gtk.Label(label=_("Favorite"))
@@ -90,6 +98,8 @@ class GameMetadataWindow(Gtk.Window):
         self.tags_entry.set_placeholder_text(_("co-op, backlog, controller"))
         root.append(self.tags_entry)
 
+        section_heading(_("Launch context"))
+
         profile_label = Gtk.Label(label=_("Launch profile (optional)"))
         profile_label.set_halign(Gtk.Align.START)
         root.append(profile_label)
@@ -102,6 +112,8 @@ class GameMetadataWindow(Gtk.Window):
         else:
             self.profile_entry.set_tooltip_text(_("Profiles are stored in launch-profiles.json"))
         root.append(self.profile_entry)
+
+        section_heading(_("Save data"))
 
         saves_label = Gtk.Label(label=_("Save paths (comma separated, optional)"))
         saves_label.set_halign(Gtk.Align.START)
@@ -124,9 +136,8 @@ class GameMetadataWindow(Gtk.Window):
         self.targets_view.set_tooltip_text(_("One per line; paths are relative to the main executable folder"))
         root.append(self.targets_view)
 
-        notes_label = Gtk.Label(label=_("Notes"))
-        notes_label.set_halign(Gtk.Align.START)
-        root.append(notes_label)
+        section_heading(_("Notes"))
+
         notes_scroll = Gtk.ScrolledWindow()
         notes_scroll.set_hexpand(True)
         notes_scroll.set_vexpand(True)

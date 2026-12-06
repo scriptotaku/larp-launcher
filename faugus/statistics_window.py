@@ -79,6 +79,7 @@ class GameActivityWindow(Gtk.Window):
         content.set_margin_bottom(18)
         content.set_margin_start(18)
         content.set_margin_end(18)
+        content.add_css_class("statistics-dashboard")
         content.append(Gtk.Label(
             label=(
                 f"{detail.get('session_count', 0)} sessions · "
@@ -157,6 +158,7 @@ class StatisticsWindow(Gtk.Window):
         content.set_margin_bottom(24)
         content.set_margin_start(18)
         content.set_margin_end(18)
+        content.add_css_class("statistics-dashboard")
 
         notice = Gtk.Label(
             label=(
@@ -302,6 +304,7 @@ class StatisticsWindow(Gtk.Window):
     @staticmethod
     def _card(label, value):
         frame = Gtk.Frame(hexpand=True)
+        frame.add_css_class("dashboard-card")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         box.set_margin_top(12)
         box.set_margin_bottom(12)

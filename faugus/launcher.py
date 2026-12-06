@@ -182,6 +182,101 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 padding: 0;
                 min-height: 0;
             }
+            /* Larp Launcher visual language: calm surfaces, crisp hierarchy, and
+             * small state cues that keep the library readable at a glance. */
+            entry.flowbox-entry .game {
+                border: 1px solid alpha(@theme_fg_color, 0.10);
+                border-radius: 14px;
+                background-color: alpha(@window_bg_color, 0.72);
+                transition: background-color 150ms ease, border-color 150ms ease,
+                            box-shadow 150ms ease;
+            }
+            entry.flowbox-entry:hover:not(:selected) .game {
+                border-color: alpha(@theme_selected_bg_color, 0.55);
+                background-color: alpha(@window_bg_color, 0.92);
+                box-shadow: 0 5px 18px alpha(black, 0.20);
+            }
+            entry.flowbox-entry.favorite .game {
+                border-color: alpha(@accent_bg_color, 0.48);
+            }
+            entry.flowbox-entry.missing .game {
+                border-color: alpha(@error_color, 0.62);
+            }
+            entry.flowbox-entry.running .game {
+                border-color: alpha(@success_color, 0.72);
+            }
+            .game-label {
+                font-weight: 650;
+            }
+            .game-meta {
+                font-size: 11px;
+                color: alpha(@theme_fg_color, 0.68);
+            }
+            .source-badge {
+                margin: 6px 8px;
+                padding: 2px 7px;
+                border-radius: 99px;
+                background-color: alpha(@theme_fg_color, 0.09);
+                font-size: 10px;
+                font-weight: 700;
+            }
+            .overview-eyebrow {
+                font-size: 11px;
+                font-weight: 800;
+                letter-spacing: 1.2px;
+                opacity: 0.68;
+            }
+            .overview-panel-status {
+                margin-top: 2px;
+                padding: 3px 10px;
+                border-radius: 99px;
+                background-color: alpha(@theme_fg_color, 0.10);
+                font-size: 12px;
+                font-weight: 700;
+            }
+            .overview-panel-status.playing {
+                background-color: alpha(@success_color, 0.20);
+                color: @success_color;
+            }
+            .overview-panel-status.missing {
+                background-color: alpha(@error_color, 0.18);
+                color: @error_color;
+            }
+            .overview-panel-tags {
+                margin-top: 3px;
+                font-size: 12px;
+                opacity: 0.72;
+            }
+            .empty-state {
+                padding: 22px 28px;
+                border-radius: 16px;
+                background-color: alpha(@window_bg_color, 0.78);
+                border: 1px solid alpha(@theme_fg_color, 0.12);
+                font-size: 15px;
+                font-weight: 600;
+            }
+            .dashboard-card {
+                border-radius: 14px;
+                border: 1px solid alpha(@theme_fg_color, 0.10);
+                background-color: alpha(@window_bg_color, 0.72);
+            }
+            .diagnostic-row {
+                border-radius: 12px;
+                border: 1px solid alpha(@theme_fg_color, 0.10);
+                background-color: alpha(@window_bg_color, 0.65);
+            }
+            .diagnostic-row.warning {
+                border-color: alpha(@warning_color, 0.55);
+            }
+            .diagnostic-row.error {
+                border-color: alpha(@error_color, 0.62);
+            }
+            .metadata-section-heading {
+                margin-top: 8px;
+                font-size: 12px;
+                font-weight: 800;
+                opacity: 0.70;
+            }
             .category-list row:selected {
                 background-color: @theme_selected_bg_color;
                 color: @theme_selected_fg_color;
@@ -1694,7 +1789,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.empty_state.set_margin_top(48)
         self.empty_state.set_margin_start(24)
         self.empty_state.set_margin_end(24)
-        self.empty_state.add_css_class("dim-label")
+        self.empty_state.add_css_class("empty-state")
         self.flowbox_overlay = Gtk.Overlay()
         self.flowbox_overlay.set_child(self.flowbox)
         self.flowbox_overlay.add_overlay(self.empty_state)
@@ -2699,14 +2794,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.flowbox.invalidate_filter()
         if hasattr(self, "empty_state"):
-            query = entry.get_text().strip()
-            self.empty_state.set_text(
-                _("No games match this search.") if query else
-                _("No games yet. Use Add or Import libraries to build your collection.")
-            )
-            # FlowBox updates child visibility asynchronously; this keeps the
-            # empty state useful for an actually empty library immediately.
-            self.empty_state.set_visible(not self.games)
+            # FlowBox updates child visibility asynchronously; refresh the
+            # state after the filter has been applied.
+            GLib.idle_add(self.update_empty_state)
         self.select_first_visible_child()
 
     def on_manage_categories_clicked(self, widget):
@@ -3497,7 +3587,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         box.set_margin_end(30)
         box.set_halign(Gtk.Align.CENTER)
 
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         card.add_css_class("overview-panel")
 
         deco_entry = GObject.new(Gtk.Box, css_name="entry")
@@ -3515,11 +3605,21 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         card_overlay.set_measure_overlay(card, True)
         box.append(card_overlay)
 
+        self.label_overview_eyebrow = Gtk.Label(label=_("SELECTED GAME"))
+        self.label_overview_eyebrow.add_css_class("overview-eyebrow")
+        self.label_overview_eyebrow.set_halign(Gtk.Align.CENTER)
+        card.append(self.label_overview_eyebrow)
+
         self.label_overview_title = Gtk.Label()
         self.label_overview_title.add_css_class("overview-panel-title")
         self.label_overview_title.set_halign(Gtk.Align.CENTER)
         self.label_overview_title.set_ellipsize(Pango.EllipsizeMode.END)
         card.append(self.label_overview_title)
+
+        self.label_overview_status = Gtk.Label()
+        self.label_overview_status.add_css_class("overview-panel-status")
+        self.label_overview_status.set_halign(Gtk.Align.CENTER)
+        card.append(self.label_overview_status)
 
         stats_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         stats_row.set_halign(Gtk.Align.CENTER)
@@ -3547,6 +3647,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         stats_row.append(self.label_overview_last_played)
 
         card.append(stats_row)
+
+        self.label_overview_tags = Gtk.Label()
+        self.label_overview_tags.add_css_class("overview-panel-tags")
+        self.label_overview_tags.set_halign(Gtk.Align.CENTER)
+        self.label_overview_tags.set_ellipsize(Pango.EllipsizeMode.END)
+        card.append(self.label_overview_tags)
 
         self.overview_panel = box
         self.connect_overview_panel_resize()
@@ -3756,6 +3862,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if self.interface_mode in ("Covers", "Carrousel"):
             for child in self.flowbox:
                 child.label.set_visible(self.labels_enabled)
+                details_box = getattr(child, "details_box", None)
+                if details_box is not None:
+                    details_box.set_visible(self.labels_enabled)
             for slot in getattr(self, "carrousel_slots", []):
                 if slot["gameid"] is not None:
                     slot["label"].set_visible(self.labels_enabled)
@@ -3809,8 +3918,21 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         panel.set_visible(True)
         self.apply_overview_panel_width()
         self.label_overview_title.set_text(game.title)
+        self.label_overview_title.set_tooltip_text(game.title)
 
         is_running = game.gameid in self.running
+        is_missing = bool(getattr(game, "missing_executable", False))
+        self.label_overview_status.remove_css_class("playing")
+        self.label_overview_status.remove_css_class("missing")
+        if is_running:
+            status_text = _("Currently playing")
+            self.label_overview_status.add_css_class("playing")
+        elif is_missing:
+            status_text = _("Missing executable")
+            self.label_overview_status.add_css_class("missing")
+        else:
+            status_text = _("Ready to play")
+        self.label_overview_status.set_text(status_text)
         session_start, session_baseline_playtime = self.get_play_session(game)
 
         if is_running:
@@ -3854,6 +3976,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             else:
                 self.label_overview_last_played.set_tooltip_text(None)
         self.label_overview_last_played.set_visible(last_played_visible)
+
+        tags = [str(tag).strip() for tag in getattr(game, "tags", []) if str(tag).strip()]
+        self.label_overview_tags.set_text(" • ".join(tags[:4]))
+        self.label_overview_tags.set_visible(bool(tags))
 
         self.label_overview_sep1.set_visible(playtime_visible and categories_visible)
         self.label_overview_sep2.set_visible((playtime_visible or categories_visible) and last_played_visible)
@@ -3976,6 +4102,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         child = self.find_flowbox_child_for_game(game)
         if child is not None:
             child.label.set_text(f"★ {game.title}" if game.favorite else game.title)
+            if hasattr(child, "meta_label"):
+                meta_text = self.game_card_meta_text(game)
+                child.meta_label.set_text(meta_text)
+                child.meta_label.set_tooltip_text(meta_text)
+            child.remove_css_class("favorite")
+            if game.favorite:
+                child.add_css_class("favorite")
         self.flowbox.invalidate_filter()
         return True
 
@@ -4788,10 +4921,30 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             if not self.flowbox.get_selected_children():
                 self.select_first_visible_child()
                 self.update_overview_panel()
+            if done:
+                self.update_empty_state()
 
             return not done
 
         GLib.idle_add(step)
+
+    def update_empty_state(self):
+        """Keep the library's empty state useful for both empty and filtered views."""
+        empty_state = getattr(self, "empty_state", None)
+        if empty_state is None or self.carrousel_active():
+            return False
+
+        visible = any(child.get_child_visible() for child in self.flowbox)
+        query = self.entry_search.get_text().strip() if hasattr(self, "entry_search") else ""
+        if visible:
+            empty_state.set_visible(False)
+        elif query or (getattr(self, "games", None) and self.current_category != _("All")):
+            empty_state.set_text(_("No games match the current filters."))
+            empty_state.set_visible(True)
+        else:
+            empty_state.set_text(_("No games yet. Use Add or Import libraries to build your collection."))
+            empty_state.set_visible(True)
+        return False
 
     def schedule_zoom_apply(self):
         if getattr(self, '_zoom_apply_source', None):
@@ -4817,6 +4970,23 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.lazy_images.unload(child)
         self.lazy_images.schedule()
 
+    def game_card_meta_text(self, game):
+        """Build the compact metadata line used by every library card."""
+        playtime = self.format_playtime_display(getattr(game, "playtime", 0))
+        tags = [str(tag).strip() for tag in getattr(game, "tags", []) if str(tag).strip()]
+        try:
+            rating = max(0, min(5, int(getattr(game, "rating", 0) or 0)))
+        except (TypeError, ValueError):
+            rating = 0
+        parts = []
+        if playtime:
+            parts.append(_("Played {}").format(playtime))
+        if rating:
+            parts.append("★" * rating)
+        if tags:
+            parts.append(" • ".join(tags[:2]))
+        return "  ·  ".join(parts) if parts else _("Not played")
+
     def add_item_list(self, game):
         zoom_pct = self.cover_size
 
@@ -4840,6 +5010,19 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         source_label.set_visible(bool(source_name))
         source_label.set_ellipsize(Pango.EllipsizeMode.END)
 
+        meta_text = self.game_card_meta_text(game)
+        meta_label = Gtk.Label.new(meta_text)
+        meta_label.add_css_class("game-meta")
+        meta_label.set_ellipsize(Pango.EllipsizeMode.END)
+        meta_label.set_xalign(0)
+        meta_label.set_tooltip_text(meta_text)
+
+        details_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        details_box.set_valign(Gtk.Align.CENTER)
+        details_box.append(game_label)
+        details_box.append(meta_label)
+        details_box.append(source_label)
+
         if self.interface_mode in ("Grid", "Covers", "Carrousel"):
             game_label.set_wrap(True)
             game_label.set_lines(2)
@@ -4851,8 +5034,17 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         child.game = game
         child.label = game_label
         child.hbox = hbox
+        child.details_box = details_box
+        child.meta_label = meta_label
         child.add_css_class("flowbox-entry")
         child.set_css_name("entry")
+        if getattr(game, "favorite", False):
+            child.add_css_class("favorite")
+        if getattr(game, "missing_executable", False):
+            child.add_css_class("missing")
+        if game.gameid in self.running:
+            child.add_css_class("running")
+        child.set_tooltip_text(game.title)
 
         anim_box = Gtk.Box()
         anim_box.add_css_class("launch-overlay")
@@ -4872,18 +5064,18 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             image.set_margin_top(10)
             image.set_margin_bottom(10)
 
-            game_label.set_margin_start(10)
-            game_label.set_margin_end(10)
-            game_label.set_margin_top(10)
-            game_label.set_margin_bottom(10)
+            details_box.set_margin_start(10)
+            details_box.set_margin_end(10)
+            details_box.set_margin_top(8)
+            details_box.set_margin_bottom(8)
             game_label.set_ellipsize(Pango.EllipsizeMode.END)
             game_label.set_max_width_chars(1)
             game_label.set_hexpand(True)
             game_label.set_xalign(0)
+            details_box.set_hexpand(True)
 
             hbox.append(image)
-            hbox.append(game_label)
-            hbox.append(source_label)
+            hbox.append(details_box)
 
             child.set_size_request(300, -1)
             self.flowbox.set_homogeneous(True)
@@ -4905,17 +5097,19 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             child.image = image
 
             image.set_margin_top(10)
-            game_label.set_margin_top(10)
-            game_label.set_margin_start(10)
-            game_label.set_margin_end(10)
-            game_label.set_margin_bottom(10)
+            details_box.set_margin_top(10)
+            details_box.set_margin_start(10)
+            details_box.set_margin_end(10)
+            details_box.set_margin_bottom(10)
 
             hbox.append(image)
-            game_label.set_vexpand(True)
-            game_label.set_valign(Gtk.Align.CENTER)
-            hbox.append(game_label)
+            details_box.set_vexpand(True)
+            details_box.set_halign(Gtk.Align.CENTER)
+            details_box.set_valign(Gtk.Align.CENTER)
+            game_label.set_justify(Gtk.Justification.CENTER)
+            meta_label.set_xalign(0.5)
             source_label.set_halign(Gtk.Align.CENTER)
-            hbox.append(source_label)
+            hbox.append(details_box)
 
             child.set_valign(Gtk.Align.FILL)
             child.set_halign(Gtk.Align.FILL)
@@ -4928,9 +5122,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             image2 = new_picture()
             child.cover = image2
 
-            game_label.set_size_request(-1, 50)
-            game_label.set_margin_start(10)
-            game_label.set_margin_end(10)
+            details_box.set_size_request(-1, 66)
+            details_box.set_margin_start(10)
+            details_box.set_margin_end(10)
 
             child.set_margin_start(10)
             child.set_margin_end(10)
@@ -4948,12 +5142,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             child.set_overflow(Gtk.Overflow.HIDDEN)
 
-            game_label.set_visible(self.labels_enabled)
-            game_label.set_vexpand(True)
-            game_label.set_valign(Gtk.Align.CENTER)
-            hbox.append(game_label)
+            details_box.set_visible(self.labels_enabled)
+            details_box.set_vexpand(True)
+            details_box.set_valign(Gtk.Align.CENTER)
+            game_label.set_justify(Gtk.Justification.CENTER)
+            meta_label.set_xalign(0.5)
             source_label.set_halign(Gtk.Align.CENTER)
-            hbox.append(source_label)
+            hbox.append(details_box)
 
         overlay = Gtk.Overlay()
         deco_entry = GObject.new(Gtk.Box, css_name="entry")
@@ -5123,6 +5318,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.select_first_visible_child()
         self.update_overview_panel()
+        GLib.idle_add(self.update_empty_state)
 
     def on_search_activate(self, entry):
         game = self.selected()
