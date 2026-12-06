@@ -5,17 +5,42 @@ completed sessions separately so charts never pretend that imported lifetime
 hours have a known date or time.
 """
 
+from calendar import day_name
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
-from typing import Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 from uuid import uuid4
 
 
 SCHEMA_VERSION = 1
+
+
+def _json_safe(value: Any):
+    """Return a JSON-compatible copy of a value.
+
+    Statistics are passed between the GTK view, optional integrations, and
+    export files.  Keeping this conversion in one place prevents tuples,
+    ``defaultdict`` instances, or future dataclass fields from leaking into
+    callers that expect a plain JSON payload.
+    """
+
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (datetime,)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list, set, frozenset)):
+        return [_json_safe(item) for item in value]
+    if hasattr(value, "to_dict") and callable(value.to_dict):
+        return _json_safe(value.to_dict())
+    if hasattr(value, "__dict__"):
+        return _json_safe(vars(value))
+    return str(value)
 
 
 def _local_datetime(value: str, timezone) -> datetime:
@@ -142,6 +167,56 @@ class StatisticsSnapshot:
     by_game: dict
     by_runner: dict
     by_source: dict
+    # Derived highlights are optional/defaulted so callers that construct a
+    # snapshot directly remain compatible with the original API.
+    most_played_date: Optional[dict] = None
+    most_played_weekday: Optional[dict] = None
+    most_played_hour: Optional[dict] = None
+    recent_trend: dict = field(default_factory=dict)
+    first_played_at: Optional[str] = None
+    last_played_at: Optional[str] = None
+
+    def to_dict(self):
+        """Return a JSON-safe, plain-dictionary representation."""
+
+        return _json_safe(asdict(self))
+
+    def summary(self):
+        """Return the compact payload used by dashboard/overview views.
+
+        ``to_dict`` is useful for complete exports; this deliberately keeps
+        the common dashboard values grouped and avoids copying the full
+        per-game/session breakdown into a small UI refresh payload.
+        """
+
+        return _json_safe({
+            "totals": {
+                "recorded_seconds": self.recorded_total_seconds,
+                "lifetime_seconds": self.lifetime_total_seconds,
+                "last_7_days_seconds": self.last_7_days_seconds,
+                "last_30_days_seconds": self.last_30_days_seconds,
+            },
+            "activity": {
+                "sessions": self.session_count,
+                "active_days": self.active_days,
+                "played_games": self.played_game_count,
+                "never_played_games": self.never_played_count,
+                "average_session_seconds": self.average_session_seconds,
+                "longest_session_seconds": self.longest_session_seconds,
+                "current_streak_days": self.current_streak_days,
+                "longest_streak_days": self.longest_streak_days,
+            },
+            "highlights": {
+                "most_played_recorded_game": self.most_played_recorded_game,
+                "most_played_lifetime_game": self.most_played_lifetime_game,
+                "most_played_date": self.most_played_date,
+                "most_played_weekday": self.most_played_weekday,
+                "most_played_hour": self.most_played_hour,
+                "first_played_at": self.first_played_at,
+                "last_played_at": self.last_played_at,
+            },
+            "trend": self.recent_trend,
+        })
 
 
 def build_game_activity(sessions: Iterable[SessionRecord], game_id: str, *, limit=50):
@@ -212,6 +287,59 @@ def _safe_playtime(game):
         return 0
 
 
+def _hour_label(hour):
+    """Format a 24-hour clock value without relying on platform strftime."""
+
+    hour = int(hour) % 24
+    return f"{hour % 12 or 12} {'AM' if hour < 12 else 'PM'}"
+
+
+def _write_json_atomic(destination, payload):
+    """Write a JSON payload atomically and return the destination path."""
+
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(destination.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        json.dump(_json_safe(payload), handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    temporary.replace(destination)
+    return destination
+
+
+def statistics_summary(
+    sessions: Iterable[SessionRecord],
+    games: Iterable[Mapping] = (),
+    now: Optional[datetime] = None,
+):
+    """Build and return the compact, JSON-safe dashboard summary."""
+
+    return build_statistics(sessions, games, now).summary()
+
+
+def export_statistics(
+    sessions: Iterable[SessionRecord],
+    destination,
+    games: Iterable[Mapping] = (),
+    now: Optional[datetime] = None,
+):
+    """Atomically export a complete statistics snapshot as JSON.
+
+    The payload includes both the complete snapshot and a compact summary so
+    future versions can add charts without breaking lightweight consumers.
+    """
+
+    snapshot = build_statistics(sessions, games, now)
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "snapshot": snapshot.to_dict(),
+        "summary": snapshot.summary(),
+    }
+    return _write_json_atomic(destination, payload)
+
+
 def build_statistics(
     sessions: Iterable[SessionRecord],
     games: Iterable[Mapping] = (),
@@ -246,12 +374,17 @@ def build_statistics(
     })
     by_runner = defaultdict(int)
     by_source = defaultdict(int)
+    date_totals = defaultdict(int)
     active_dates = set()
     recorded_total = 0
     last_7 = 0
     last_30 = 0
     previous_30 = 0
     longest_session = 0
+    earliest_started = None
+    first_started_at = None
+    latest_ended = None
+    last_ended_at = None
 
     cutoff_7 = now - timedelta(days=7)
     cutoff_30 = now - timedelta(days=30)
@@ -263,8 +396,16 @@ def build_statistics(
         recorded_total += duration
         longest_session = max(longest_session, duration)
         active_dates.add(started.date())
+        date_totals[started.date().isoformat()] += duration
         weekdays[started.weekday()] += duration
         hours[started.hour] += duration
+
+        if earliest_started is None or started < earliest_started:
+            earliest_started = started
+            first_started_at = session.started_at
+        if latest_ended is None or ended > latest_ended:
+            latest_ended = ended
+            last_ended_at = session.ended_at
 
         date_key = started.date().isoformat()
         if date_key in daily:
@@ -293,6 +434,46 @@ def build_statistics(
         by_source[session.source or "direct"] += duration
 
     current_streak, longest_streak = _streaks(active_dates, now.date())
+    most_played_date = None
+    if date_totals:
+        date_key, date_seconds = max(date_totals.items(), key=lambda item: item[1])
+        most_played_date = {"date": date_key, "seconds": date_seconds}
+    most_played_weekday = None
+    most_played_hour = None
+    if recorded_total:
+        weekday_index = max(range(7), key=weekdays.__getitem__)
+        hour_index = max(range(24), key=hours.__getitem__)
+        most_played_weekday = {
+            "index": weekday_index,
+            "name": day_name[weekday_index],
+            "seconds": weekdays[weekday_index],
+        }
+        most_played_hour = {
+            "hour": hour_index,
+            "label": _hour_label(hour_index),
+            "seconds": hours[hour_index],
+        }
+
+    change_seconds = last_30 - previous_30
+    if previous_30:
+        change_percent = round(change_seconds / previous_30 * 100, 1)
+    elif last_30:
+        # There is no meaningful denominator, but a new period with activity
+        # is still useful to present as growth in a dashboard.
+        change_percent = 100.0
+    else:
+        change_percent = 0.0
+    recent_trend = {
+        "period_days": 30,
+        "current_seconds": last_30,
+        "previous_seconds": previous_30,
+        "change_seconds": change_seconds,
+        "change_percent": change_percent,
+        "direction": (
+            "up" if change_seconds > 0 else
+            "down" if change_seconds < 0 else "steady"
+        ),
+    }
     recorded_leader = None
     if by_game:
         game_id, values = max(by_game.items(), key=lambda item: item[1]["seconds"])
@@ -340,4 +521,10 @@ def build_statistics(
         by_game=dict(by_game),
         by_runner=dict(by_runner),
         by_source=dict(by_source),
+        most_played_date=most_played_date,
+        most_played_weekday=most_played_weekday,
+        most_played_hour=most_played_hour,
+        recent_trend=recent_trend,
+        first_played_at=first_started_at,
+        last_played_at=last_ended_at,
     )

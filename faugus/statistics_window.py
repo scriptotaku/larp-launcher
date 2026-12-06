@@ -8,7 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from faugus.statistics import SessionHistory, build_game_activity, build_statistics
+from faugus.statistics import SessionHistory, build_game_activity, build_statistics, export_statistics
 from faugus.play_goals import goal_summary
 
 
@@ -136,10 +136,12 @@ class StatisticsWindow(Gtk.Window):
         header.set_title_widget(title)
 
         export_button = Gtk.Button(label="Export")
+        export_button.set_tooltip_text("Export a JSON snapshot of your local session history")
         export_button.connect("clicked", self._export)
         header.pack_start(export_button)
         clear_button = Gtk.Button(label="Clear history")
         clear_button.add_css_class("destructive-action")
+        clear_button.set_tooltip_text("Remove recorded sessions; lifetime game playtime is preserved")
         clear_button.connect("clicked", self._confirm_clear)
         header.pack_end(clear_button)
         self.set_titlebar(header)
@@ -189,6 +191,14 @@ class StatisticsWindow(Gtk.Window):
             ("Active days", str(snapshot.active_days)),
             ("Never played", str(snapshot.never_played_count)),
         )
+        if snapshot.most_played_weekday:
+            card_data += (("Most active day", snapshot.most_played_weekday["label"]),)
+        if snapshot.most_played_hour:
+            card_data += (("Peak start hour", snapshot.most_played_hour["label"]),)
+        if snapshot.recent_trend:
+            direction = snapshot.recent_trend.get("direction", "steady")
+            change = snapshot.recent_trend.get("change_seconds", 0)
+            card_data += (("30-day trend", f"{direction.title()} · {format_duration(abs(change))}"),)
         for index, (label, value) in enumerate(card_data):
             cards.attach(self._card(label, value), index % 4, index // 4, 1, 1)
         content.append(cards)
@@ -321,19 +331,23 @@ class StatisticsWindow(Gtk.Window):
 
     def _export(self, _button):
         chooser = Gtk.FileChooserNative(
-            title="Export session history",
+            title="Export statistics snapshot",
             transient_for=self,
             action=Gtk.FileChooserAction.SAVE,
             accept_label="Export",
             cancel_label="Cancel",
         )
-        chooser.set_current_name("game-session-history.json")
+        chooser.set_current_name("larp-launcher-statistics.json")
 
         def response(dialog, response_id):
             if response_id == Gtk.ResponseType.ACCEPT:
                 try:
-                    self.history.export(dialog.get_file().get_path())
-                    self.message.set_text("Session history exported.")
+                    export_statistics(
+                        self.history.load(),
+                        dialog.get_file().get_path(),
+                        games=self.games,
+                    )
+                    self.message.set_text("Statistics snapshot exported.")
                 except OSError as error:
                     self.message.set_text(f"Export failed: {error}")
             dialog.destroy()

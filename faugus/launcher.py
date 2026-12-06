@@ -53,6 +53,7 @@ from faugus.prefix_tools import build_prefix_terminal_command, inspect_prefix, p
 from faugus.save_backups import create_save_backup, plan_save_backup
 from faugus.launch_profiles import profile_names
 from faugus.launch_targets import normalize_launch_targets
+from faugus.ui_design import apply_control_help, build_theme_css
 
 VERSION = "2.6.1"
 
@@ -317,6 +318,71 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 background-color: alpha(@success_color, 0.14);
                 border-color: alpha(@success_color, 0.34);
             }
+            button.library-queue-button {
+                min-height: 38px;
+                padding: 0 12px;
+                border-radius: 12px;
+                border: 1px solid alpha(@accent_bg_color, 0.34);
+                background-color: alpha(@accent_bg_color, 0.13);
+                font-size: 11px;
+                font-weight: 800;
+            }
+            button.library-queue-button:hover {
+                background-color: alpha(@accent_bg_color, 0.24);
+            }
+            .quick-filter-bar {
+                padding: 2px 0 7px 0;
+            }
+            button.quick-filter {
+                min-height: 32px;
+                padding: 4px 12px;
+                border-radius: 999px;
+                border: 1px solid alpha(@theme_fg_color, 0.12);
+                background-color: alpha(@theme_fg_color, 0.055);
+                color: alpha(@theme_fg_color, 0.78);
+                font-size: 11px;
+                font-weight: 750;
+            }
+            button.quick-filter:hover {
+                border-color: alpha(@accent_bg_color, 0.58);
+                background-color: alpha(@accent_bg_color, 0.13);
+            }
+            button.quick-filter.selected {
+                border-color: alpha(@accent_bg_color, 0.78);
+                background-color: alpha(@accent_bg_color, 0.24);
+                color: @theme_fg_color;
+            }
+            popover.command-palette contents {
+                background-color: alpha(@window_bg_color, 0.97);
+                background-image: linear-gradient(145deg,
+                    alpha(@accent_bg_color, 0.14),
+                    alpha(@window_bg_color, 0.96) 58%);
+            }
+            .command-palette-heading {
+                margin: 3px 6px 7px 6px;
+                font-size: 11px;
+                font-weight: 850;
+                letter-spacing: 1.1px;
+                text-transform: uppercase;
+                color: alpha(@theme_fg_color, 0.62);
+            }
+            button.command-palette-row {
+                padding: 9px 10px;
+                border-radius: 10px;
+                border: 1px solid transparent;
+            }
+            button.command-palette-row:hover,
+            button.command-palette-row:focus-visible {
+                border-color: alpha(@accent_bg_color, 0.46);
+                background-color: alpha(@accent_bg_color, 0.13);
+            }
+            .command-palette-title {
+                font-weight: 760;
+            }
+            .command-palette-description {
+                font-size: 11px;
+                color: alpha(@theme_fg_color, 0.62);
+            }
             .launcher-toolbar {
                 margin: 5px 12px 12px 12px;
                 padding: 7px;
@@ -525,6 +591,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 box-shadow: none;
             }
         """, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
+        add_css_once("launcher_design_tokens", build_theme_css(), Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
         load_frame_css()
 
         self.context_menu = None
@@ -1641,7 +1708,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 btn.set_tooltip_text(tooltip)
             return btn
 
-        self.button_add = create_button("faugus-add-symbolic", self.on_button_add_clicked)
+        self.button_add = create_button(
+            "faugus-add-symbolic", self.on_button_add_clicked, _("Add a game")
+        )
         self.button_bulk_edit = Gtk.Button(label=_("Bulk edit"))
         self.button_bulk_edit.add_css_class("main-control")
         self.button_bulk_edit.set_tooltip_text(_("Edit selected games"))
@@ -1650,24 +1719,41 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             "faugus-import-symbolic", self.on_button_import_clicked, _("Import libraries")
         )
         self.button_statistics = create_button(
-            "faugus-statistics-symbolic", self.on_button_statistics_clicked, _("Statistics")
+            "faugus-statistics-symbolic", self.on_button_statistics_clicked, _("Open play statistics")
         )
         self.button_storage = create_button(
-            "faugus-storage-symbolic", self.on_button_storage_clicked, _("Storage usage")
+            "faugus-storage-symbolic", self.on_button_storage_clicked, _("Inspect storage usage")
         )
         self.button_session_center = create_button(
             "faugus-session-symbolic",
             self.on_button_session_center_clicked,
             _("Active sessions"),
         )
-        self.button_settings = create_button("faugus-settings-symbolic", self.on_button_settings_clicked)
+        self.button_settings = create_button(
+            "faugus-settings-symbolic", self.on_button_settings_clicked, _("Open launcher settings")
+        )
         self.button_kill = create_button("faugus-kill-symbolic", self.on_button_kill_clicked, _("Kill all running games"))
-        self.button_play = create_button("faugus-play-symbolic", self.on_button_play_clicked)
+        self.button_play = create_button(
+            "faugus-play-symbolic", self.on_button_play_clicked, _("Launch selected game")
+        )
+        for button, action in (
+            (self.button_add, "add-game"),
+            (self.button_import, "import-library"),
+            (self.button_statistics, "statistics"),
+            (self.button_storage, "storage"),
+            (self.button_session_center, "session-history"),
+            (self.button_settings, "settings"),
+            (self.button_play, "play"),
+        ):
+            apply_control_help(button, action)
         self.play_icon = "faugus-play-symbolic"
 
         self.entry_search = Gtk.Entry()
         self.entry_search.add_css_class("main-control")
         self.entry_search.set_placeholder_text(_("Search..."))
+        self.entry_search.set_tooltip_text(
+            _("Search titles, tags, runners, and smart filters (Ctrl+F). Press Ctrl+K for actions.")
+        )
         self.entry_search.connect("changed", self.on_search_changed)
         self.entry_search.connect("activate", self.on_search_activate)
         self.entry_search.set_size_request(170, 50)
@@ -1675,6 +1761,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.button_view = Gtk.MenuButton(label=_("Views"))
         self.button_view.add_css_class("main-control")
         self.button_view.set_size_request(110, 50)
+        self.button_view.set_tooltip_text(_("Choose a smart library view"))
+        apply_control_help(self.button_view, "filters", include_shortcut=False)
         view_popover = Gtk.Popover()
         view_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         view_box.set_margin_top(8)
@@ -1757,11 +1845,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.button_category = Gtk.Button(label=self.current_category)
         self.button_category.add_css_class("main-control")
         self.button_category.set_size_request(110, -1)
+        self.button_category.set_tooltip_text(_("Filter by category"))
         self.button_category.connect("clicked", self.on_category_button_clicked)
 
         self.button_sort = Gtk.Button(label=self.sort_map[self.current_sort_id])
         self.button_sort.add_css_class("main-control")
         self.button_sort.set_size_request(110, -1)
+        self.button_sort.set_tooltip_text(_("Change library sort order"))
 
         def update_sort_data():
             self.playtime_data.clear()
@@ -2002,6 +2092,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         bottom_bar_key_controller.connect("key-pressed", self.on_bottom_bar_key)
 
         self.build_library_header()
+        self.build_quick_filter_bar()
 
         if is_big:
             self.main_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -2056,6 +2147,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             self.box_top = box_top
             box_top.append(self.library_header)
+            box_top.append(self.quick_filter_bar)
             box_top.append(scroll_box)
             scroll_box.set_vexpand(True)
             self.arrange_action_buttons()
@@ -3961,6 +4053,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.label_library_favorites = stat_chip(_("Favorites"))
         self.label_library_playing = stat_chip(_("Playing"), running=True)
         self.label_library_playtime = stat_chip(_("Playtime"))
+        self.button_queue = Gtk.MenuButton(label=_("Queue"))
+        self.button_queue.add_css_class("library-queue-button")
+        self.button_queue.set_tooltip_text(_("View and manage your launch queue"))
+        self.button_queue.connect("clicked", lambda *_: self.show_launch_queue())
+        stats.append(self.button_queue)
         header.append(stats)
         self.library_header = header
         self.update_library_header()
@@ -3977,6 +4074,133 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.label_library_favorites.set_text(str(favorites))
         self.label_library_playing.set_text(str(playing))
         self.label_library_playtime.set_text(self.format_playtime(total_playtime) or _("0 min"))
+        if hasattr(self, "button_queue"):
+            queued = len(getattr(self, "launch_queue", []) or [])
+            self.button_queue.set_label(_("Queue %d") % queued)
+        self.update_quick_filter_counts()
+
+    def show_launch_queue(self):
+        popover = Gtk.Popover()
+        popover.add_css_class("command-palette")
+        popover.set_parent(self.button_queue)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        content.set_margin_top(10)
+        content.set_margin_bottom(10)
+        content.set_margin_start(10)
+        content.set_margin_end(10)
+        heading = Gtk.Label(label=_("Launch queue"), xalign=0)
+        heading.add_css_class("command-palette-heading")
+        content.append(heading)
+
+        by_id = {str(game.gameid): game for game in getattr(self, "games", [])}
+        queued = list(getattr(self, "launch_queue", []) or [])
+        if not queued:
+            empty = Gtk.Label(label=_("Nothing queued yet. Right-click a game to add it."), xalign=0)
+            empty.add_css_class("command-palette-description")
+            content.append(empty)
+        else:
+            for game_id in queued:
+                game = by_id.get(str(game_id))
+                title = getattr(game, "title", str(game_id))
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                row.add_css_class("command-palette-row")
+                label = Gtk.Label(label=title, xalign=0)
+                label.set_hexpand(True)
+                row.append(label)
+                remove = Gtk.Button(label=_("Remove"))
+                remove.set_tooltip_text(_("Remove this game from the launch queue"))
+                remove.connect("clicked", lambda _button, gid=game_id: self.remove_from_launch_queue(gid, popover))
+                row.append(remove)
+                content.append(row)
+
+        clear = Gtk.Button(label=_("Clear queue"))
+        clear.set_sensitive(bool(queued))
+        clear.set_tooltip_text(_("Remove all queued games"))
+        clear.connect("clicked", lambda *_: self.clear_launch_queue(popover))
+        content.append(clear)
+        popover.set_child(content)
+        popover.connect("closed", lambda _popover: popover.unparent())
+        popover.popup()
+
+    def remove_from_launch_queue(self, game_id, popover=None):
+        self.launch_queue = remove_from_queue(self.launch_queue, game_id)
+        self._save_launch_queue()
+        self.update_library_header()
+        if popover is not None:
+            popover.popdown()
+
+    def clear_launch_queue(self, popover=None):
+        self.launch_queue = []
+        self._save_launch_queue()
+        self.update_library_header()
+        if popover is not None:
+            popover.popdown()
+
+    def build_quick_filter_bar(self):
+        """Build the glanceable library filters used by mouse and controller users."""
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.add_css_class("quick-filter-bar")
+        bar.set_margin_start(22)
+        bar.set_margin_end(22)
+        bar.set_margin_bottom(4)
+        bar.set_hexpand(True)
+
+        specs = (
+            ("all", _("All games"), "", None, _("Show every game in your library")),
+            ("favorites", _("Favorites"), "is:favorite", None, _("Show games you marked as favorites")),
+            ("recent", _("Recently played"), "", "lastplayed", _("Show your most recently played games")),
+            ("backlog", _("Backlog"), "is:never-played", None, _("Show games you have not started yet")),
+            ("missing", _("Needs attention"), "is:missing", None, _("Show games with a missing executable")),
+        )
+        self.quick_filter_buttons = {}
+
+        for filter_id, label, query, sort_id, tooltip in specs:
+            button = Gtk.Button()
+            button.add_css_class("quick-filter")
+            button.set_tooltip_text(tooltip)
+            button.connect(
+                "clicked",
+                lambda _button, q=query, s=sort_id, fid=filter_id: self.apply_quick_filter(fid, q, s),
+            )
+            bar.append(button)
+            self.quick_filter_buttons[filter_id] = button
+
+        self.quick_filter_bar = bar
+        self.active_quick_filter = "all"
+        self.quick_filter_buttons["all"].add_css_class("selected")
+        self.update_quick_filter_counts()
+        return bar
+
+    def apply_quick_filter(self, filter_id, query, sort_id=None):
+        self.entry_search.set_text(query)
+        if sort_id and hasattr(self, "sort_map"):
+            self.current_sort_id = sort_id
+            self.button_sort.set_label(self.sort_map.get(sort_id, sort_id))
+        if hasattr(self, "flowbox"):
+            self.flowbox.invalidate_filter()
+            self.flowbox.invalidate_sort()
+        for key, button in getattr(self, "quick_filter_buttons", {}).items():
+            if key == filter_id:
+                button.add_css_class("selected")
+            else:
+                button.remove_css_class("selected")
+        self.active_quick_filter = filter_id
+
+    def update_quick_filter_counts(self):
+        buttons = getattr(self, "quick_filter_buttons", {})
+        if not buttons:
+            return
+        counts = library_counts(load_json_file(GAMES_JSON, []))
+        labels = {
+            "all": (_("All games"), counts["total"]),
+            "favorites": (_("Favorites"), counts["favorites"]),
+            "recent": (_("Recently played"), counts["played"]),
+            "backlog": (_("Backlog"), counts["never_played"]),
+            "missing": (_("Needs attention"), counts["missing"]),
+        }
+        for filter_id, button in buttons.items():
+            label, count = labels[filter_id]
+            button.set_label(f"{label}  {count}")
 
     def arrange_main_content(self):
         if not hasattr(self, "carrousel_box") and self.carrousel_active():
@@ -3989,6 +4213,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             getattr(self, "carrousel_box", None),
             overview_panel,
             getattr(self, "library_header", None),
+            getattr(self, "quick_filter_bar", None),
         ):
             parent = widget.get_parent() if widget is not None else None
             if parent is not None:
@@ -4008,6 +4233,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         scroll_box = self.scroll_box
         self.right_vbox.append(self.library_header)
+        self.right_vbox.append(self.quick_filter_bar)
         if self.carrousel_active():
             self.right_vbox.append(self.wrap_content_with_position(self.carrousel_box, overview_panel))
         elif self.interface_mode in ("Covers", "Grid"):
@@ -4233,6 +4459,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.launch_queue = enqueue(self.launch_queue, game.gameid, known_ids)
         self._save_launch_queue()
         self.update_icon()
+        self.update_library_header()
 
     def on_context_menu_queue_clear(self, action, param):
         if self.context_menu:
@@ -4240,6 +4467,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.launch_queue = []
         self._save_launch_queue()
         self.update_icon()
+        self.update_library_header()
 
     def on_context_menu_edit(self, action, param):
         self.context_menu.popdown()
@@ -4991,6 +5219,27 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 return True
             return False
 
+        if keyval == Gdk.KEY_k and state & Gdk.ModifierType.CONTROL_MASK:
+            self.show_command_palette()
+            return True
+
+        if keyval == Gdk.KEY_n and state & Gdk.ModifierType.CONTROL_MASK:
+            self.on_button_add_clicked(self.button_add)
+            return True
+
+        if keyval == Gdk.KEY_i and state & Gdk.ModifierType.CONTROL_MASK:
+            self.on_button_import_clicked(self.button_import)
+            return True
+
+        if keyval == Gdk.KEY_r and state & Gdk.ModifierType.CONTROL_MASK:
+            self.load_games()
+            self.update_library_header()
+            return True
+
+        if keyval == Gdk.KEY_comma and state & Gdk.ModifierType.CONTROL_MASK:
+            self.on_button_settings_clicked(self.button_settings)
+            return True
+
         if keyval == Gdk.KEY_f and state & Gdk.ModifierType.CONTROL_MASK:
             self.entry_search.grab_focus()
             return True
@@ -5558,6 +5807,69 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.play_or_notify(game)
 
+    def show_command_palette(self):
+        """Open a compact keyboard-friendly action palette (Ctrl+K)."""
+        existing = getattr(self, "command_palette", None)
+        if existing is not None:
+            if existing.get_visible():
+                existing.popdown()
+            else:
+                existing.popup()
+            return
+
+        palette = Gtk.Popover()
+        palette.add_css_class("command-palette")
+        palette.set_parent(self.entry_search)
+        palette.set_position(Gtk.PositionType.BOTTOM)
+        palette.set_size_request(340, -1)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        content.set_margin_top(10)
+        content.set_margin_bottom(10)
+        content.set_margin_start(10)
+        content.set_margin_end(10)
+
+        heading = Gtk.Label(label=_("Quick actions"), xalign=0)
+        heading.add_css_class("command-palette-heading")
+        content.append(heading)
+
+        actions = (
+            (_("Add a game"), _("Create a new library entry"), self.on_button_add_clicked),
+            (_("Import libraries"), _("Scan folders for installed games"), self.on_button_import_clicked),
+            (_("Open statistics"), _("Review playtime and session trends"), self.on_button_statistics_clicked),
+            (_("Open settings"), _("Tune appearance, runners, and behavior"), self.on_button_settings_clicked),
+            (_("Show launch queue"), _("Review or clear games queued to play next"), lambda _widget: self.show_launch_queue()),
+            (
+                _("Toggle fullscreen"),
+                _("Switch between windowed and fullscreen mode"),
+                lambda _widget: self.toggle_fullscreen(),
+            ),
+        )
+        for title, description, callback in actions:
+            row = Gtk.Button()
+            row.add_css_class("command-palette-row")
+            row.set_tooltip_text(description)
+            copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            title_label = Gtk.Label(label=title, xalign=0)
+            title_label.add_css_class("command-palette-title")
+            description_label = Gtk.Label(label=description, xalign=0)
+            description_label.add_css_class("command-palette-description")
+            copy.append(title_label)
+            copy.append(description_label)
+            row.set_child(copy)
+            row.connect("clicked", lambda _button, cb=callback: (palette.popdown(), cb(self)))
+            content.append(row)
+
+        palette.set_child(content)
+
+        def on_palette_closed(_popover):
+            palette.unparent()
+            self.command_palette = None
+
+        palette.connect("closed", on_palette_closed)
+        self.command_palette = palette
+        palette.popup()
+
     def on_button_settings_clicked(self, widget):
 
         settings_dialog = Settings(self)
@@ -5779,6 +6091,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         game_id, remaining = dequeue(self.launch_queue)
         self.launch_queue = remaining
         self._save_launch_queue()
+        self.update_library_header()
         game_object = next(
             (item for item in self.games if getattr(item, "gameid", None) == game_id),
             None,

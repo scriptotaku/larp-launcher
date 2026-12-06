@@ -4,7 +4,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from faugus.statistics import SessionHistory, SessionRecord, build_game_activity, build_statistics
+from faugus.statistics import (
+    SessionHistory,
+    SessionRecord,
+    build_game_activity,
+    build_statistics,
+    export_statistics,
+    statistics_summary,
+)
 from faugus.statistics_window import format_duration
 
 
@@ -88,6 +95,44 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(result.daily_seconds["2026-12-04"], 3600)
         self.assertEqual(result.hourly_seconds[10], 3600)
         self.assertEqual(result.by_source["steam"], 900)
+        self.assertEqual(result.most_played_date, {"date": "2026-12-01", "seconds": 7200})
+        self.assertEqual(result.most_played_weekday["name"], "Tuesday")
+        self.assertEqual(result.most_played_hour["label"], "8 AM")
+        self.assertEqual(result.recent_trend["direction"], "up")
+        self.assertEqual(result.first_played_at, "2026-11-20T11:00:00+00:00")
+        self.assertEqual(result.last_played_at, "2026-12-04T11:00:00+00:00")
+
+    def test_snapshot_payloads_are_json_safe_and_summary_is_compact(self):
+        result = build_statistics(
+            [session("a", "Alpha", "2026-12-04T10:00:00+00:00", 60)],
+            now=datetime(2026, 12, 4, 12, tzinfo=timezone.utc),
+        )
+        encoded = json.dumps(result.to_dict())
+        summary = result.summary()
+        json.dumps(summary)
+        self.assertIn("highlights", summary)
+        self.assertNotIn("by_game", summary)
+        self.assertIn('"hourly_seconds": [', encoded)
+
+    def test_statistics_export_contains_snapshot_and_summary(self):
+        with TemporaryDirectory() as directory:
+            destination = Path(directory) / "statistics.json"
+            export_statistics(
+                [session("a", "Alpha", "2026-12-04T10:00:00+00:00", 60)],
+                destination,
+                now=datetime(2026, 12, 4, 12, tzinfo=timezone.utc),
+            )
+            exported = json.loads(destination.read_text(encoding="utf-8"))
+            self.assertEqual(exported["schema_version"], 1)
+            self.assertEqual(exported["snapshot"]["session_count"], 1)
+            self.assertEqual(exported["summary"]["activity"]["sessions"], 1)
+
+    def test_statistics_summary_helper_accepts_generators(self):
+        payload = statistics_summary(
+            (item for item in [session("a", "Alpha", "2026-12-04T10:00:00+00:00", 60)]),
+            now=datetime(2026, 12, 4, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(payload["totals"]["recorded_seconds"], 60)
 
     def test_empty_history_is_valid(self):
         result = build_statistics(

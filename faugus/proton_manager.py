@@ -22,7 +22,9 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 from faugus.language_config import *
 from faugus.core import github_api_headers
+from faugus.runner_health import runner_sort_key, summarize_runners
 from faugus.utils import widget_children, hide_dialog_action_area, run_in_background, idle_add_while_open, IdComboBox, apply_titlebar_preference, get_effective_accent_rgb
+from faugus.ui_design import apply_control_help
 
 GLib.set_prgname("io.github.Faugus.faugus-launcher")
 
@@ -76,7 +78,8 @@ class ProtonDownloader(Gtk.Dialog):
         super().__init__(title=_("Proton Manager"))
         apply_titlebar_preference(self)
         hide_dialog_action_area(self)
-        self.set_resizable(False)
+        self.set_default_size(760, 560)
+        self.set_resizable(True)
         self.set_modal(True)
 
         self.closed_event = threading.Event()
@@ -110,6 +113,28 @@ class ProtonDownloader(Gtk.Dialog):
         content_scroll.set_child(self.view_stack)
 
         box_tabs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        inventory = self.get_runner_inventory()
+        inventory_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        inventory_card.add_css_class("launcher-card")
+        inventory_card.set_margin_top(10)
+        inventory_card.set_margin_start(10)
+        inventory_card.set_margin_end(10)
+        inventory_title = Gtk.Label(label=_("Runner readiness"), xalign=0)
+        inventory_title.add_css_class("launcher-eyebrow")
+        inventory_detail = Gtk.Label(label=inventory.detail, xalign=0)
+        inventory_detail.add_css_class("launcher-caption")
+        inventory_detail.set_wrap(True)
+        inventory_card.append(inventory_title)
+        inventory_card.append(inventory_detail)
+        if inventory.recommendation:
+            recommendation = Gtk.Label(
+                label=_("Suggested: %s") % inventory.recommendation,
+                xalign=0,
+            )
+            recommendation.add_css_class("launcher-badge")
+            recommendation.add_css_class("success" if inventory.ready else "warning")
+            inventory_card.append(recommendation)
+        box_tabs.append(inventory_card)
         box_tabs.append(self.tab_switcher)
         box_tabs.append(content_scroll)
 
@@ -158,6 +183,15 @@ class ProtonDownloader(Gtk.Dialog):
         self.view_stack.set_visible_child_name(key)
         self.ensure_releases_fetched(key)
 
+    def get_runner_inventory(self, default_runner="", requested_runner=""):
+        """Return a read-only local runner snapshot for settings/status UI."""
+
+        return summarize_runners(
+            COMPATIBILITY_DIRS,
+            default_runner=default_runner,
+            requested_runner=requested_runner,
+        )
+
     def build_status_row(self, key):
         spinner = Gtk.Spinner()
         spinner.set_size_request(32, 32)
@@ -168,6 +202,7 @@ class ProtonDownloader(Gtk.Dialog):
 
         retry_button = Gtk.Button(label=_("Retry"))
         retry_button.set_halign(Gtk.Align.CENTER)
+        retry_button.set_tooltip_text(_("Try loading this runner channel again"))
         retry_button.connect("clicked", lambda _button: self.fetch_releases(key))
 
         row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -313,21 +348,28 @@ class ProtonDownloader(Gtk.Dialog):
 
     def find_installed(self, key):
         prefixes = VARIANTS[key]["installed_prefixes"]
-        latest_dirs = {cfg["dir"] for cfg in CONFIGS.values()}
+        latest_dirs = {cfg["dir"].casefold() for cfg in CONFIGS.values()}
 
         found = []
+        seen = set()
         for compat_dir in COMPATIBILITY_DIRS:
-            if not compat_dir.is_dir():
+            try:
+                if not compat_dir.is_dir():
+                    continue
+                folders = tuple(compat_dir.iterdir())
+            except (OSError, ValueError):
                 continue
-            for folder in compat_dir.iterdir():
-                if (folder.is_dir() and folder.name not in latest_dirs
-                        and folder.name.lower().startswith(prefixes)):
-                    found.append(folder)
+            for folder in folders:
+                try:
+                    if (folder.is_dir() and folder.name.casefold() not in latest_dirs
+                            and folder.name.casefold().startswith(prefixes)
+                            and folder.name.casefold() not in seen):
+                        found.append(folder)
+                        seen.add(folder.name.casefold())
+                except OSError:
+                    continue
 
-        def natural_key(path):
-            return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", path.name)]
-
-        return sorted(found, key=natural_key, reverse=True)
+        return sorted(found, key=runner_sort_key, reverse=True)
 
     def add_installed_row(self, grid, path):
         row_index = len(widget_children(grid)) // 2
@@ -438,20 +480,28 @@ class ProtonDownloader(Gtk.Dialog):
         display_name = variant["tag_to_display"](tag_name)
 
         for compat_dir in COMPATIBILITY_DIRS:
-            for name in (tag_name, display_name):
-                p = compat_dir / name
-                if p.exists():
-                    return p
+            try:
+                for name in (tag_name, display_name):
+                    p = compat_dir / name
+                    if p.exists():
+                        return p
+            except (OSError, ValueError):
+                continue
 
         pattern = re.compile(f"(?:{re.escape(tag_name)}|{re.escape(display_name)})(?!\\d)", re.IGNORECASE)
         for compat_dir in COMPATIBILITY_DIRS:
-            if not compat_dir.exists():
-                continue
-            for folder in compat_dir.iterdir():
-                if not folder.is_dir():
+            try:
+                if not compat_dir.exists():
                     continue
-                if pattern.search(folder.name):
-                    return folder
+                folders = tuple(compat_dir.iterdir())
+            except (OSError, ValueError):
+                continue
+            for folder in folders:
+                try:
+                    if folder.is_dir() and pattern.search(folder.name):
+                        return folder
+                except OSError:
+                    continue
 
         return COMPATIBILITY_DIR / display_name
 
