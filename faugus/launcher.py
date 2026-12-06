@@ -51,6 +51,7 @@ from faugus.library_watch import snapshot_roots, diff_snapshots
 from faugus.launch_queue import dequeue, enqueue, normalize_queue, remove as remove_from_queue
 from faugus.prefix_tools import build_prefix_terminal_command, inspect_prefix, prefix_environment
 from faugus.save_backups import create_save_backup, plan_save_backup
+from faugus.launch_profiles import profile_names
 
 VERSION = "2.6.1"
 
@@ -397,6 +398,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.action_context_diagnostics = Gio.SimpleAction.new("context-diagnostics", None)
         self.action_context_diagnostics.connect("activate", self.on_context_menu_diagnostics)
         self.add_action(self.action_context_diagnostics)
+
+        self.action_context_copy_command = Gio.SimpleAction.new("context-copy-command", None)
+        self.action_context_copy_command.connect("activate", self.on_context_menu_copy_command)
+        self.add_action(self.action_context_copy_command)
 
         self.action_context_export_definition = Gio.SimpleAction.new(
             "context-export-definition", None
@@ -3213,6 +3218,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             performance_menu.append_item(item)
         actions_section.append_submenu(_("Performance preset"), performance_menu)
         actions_section.append(_("Launch diagnostics"), "win.context-diagnostics")
+        actions_section.append(_("Copy launch command"), "win.context-copy-command")
         actions_section.append(_("Export game definition"), "win.context-export-definition")
         actions_section.append(_("Export game capsule"), "win.context-export-capsule")
         if show_prefix_location:
@@ -3917,7 +3923,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             self.select_first_child_when_ready()
 
-    def _save_user_metadata(self, game, favorite, tags, notes, rating=None):
+    def _save_user_metadata(self, game, favorite, tags, notes, rating=None, launch_profile=None, save_paths=None):
         data = load_json_file_or_none(GAMES_JSON)
         if data is None:
             return False
@@ -3927,6 +3933,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 item["tags"] = list(tags or [])
                 item["notes"] = str(notes or "")
                 item["rating"] = max(0, min(5, int(rating if rating is not None else getattr(game, "rating", 0) or 0)))
+                if launch_profile is not None:
+                    item["launch_profile"] = str(launch_profile or "")
+                if save_paths is not None:
+                    item["save_paths"] = list(save_paths or [])
                 break
         else:
             return False
@@ -3935,6 +3945,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         game.tags = list(tags or [])
         game.notes = str(notes or "")
         game.rating = max(0, min(5, int(rating if rating is not None else getattr(game, "rating", 0) or 0)))
+        if launch_profile is not None:
+            game.launch_profile = str(launch_profile or "")
+        if save_paths is not None:
+            game.save_paths = list(save_paths or [])
         child = self.find_flowbox_child_for_game(game)
         if child is not None:
             child.label.set_text(f"★ {game.title}" if game.favorite else game.title)
@@ -3953,10 +3967,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not game:
             return
 
-        def save(favorite, tags, notes, rating):
-            self._save_user_metadata(game, favorite, tags, notes, rating)
+        def save(favorite, tags, notes, rating, launch_profile, save_paths):
+            self._save_user_metadata(game, favorite, tags, notes, rating, launch_profile, save_paths)
 
-        self.metadata_window = GameMetadataWindow(self, game, save)
+        profile_catalog = load_json_file(LAUNCH_PROFILES_FILE, {})
+        self.metadata_window = GameMetadataWindow(
+            self, game, save, profile_names(profile_catalog)
+        )
         self.metadata_window.present()
 
     def on_context_menu_performance(self, _action, param):
@@ -4023,6 +4040,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             on_relink=relink,
         )
         self.diagnostics_window.present()
+
+    def on_context_menu_copy_command(self, _action, _param):
+        self.context_menu.popdown()
+        game = self.selected()
+        if not game:
+            return
+        from faugus.runner import build_launch_command
+        command = build_launch_command(game_to_dict(game))
+        self.get_clipboard().set_text(command)
+        print(f"Launch command copied for {game.title}")
 
     def on_context_menu_export_definition(self, _action, _param):
         self.context_menu.popdown()

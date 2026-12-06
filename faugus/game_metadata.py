@@ -26,12 +26,26 @@ def normalize_tags(text):
     return result
 
 
+def normalize_save_paths(text):
+    """Return unique, trimmed comma-separated save paths."""
+
+    result = []
+    seen = set()
+    for raw in str(text or "").split(","):
+        path = raw.strip()
+        key = path.casefold()
+        if path and key not in seen:
+            seen.add(key)
+            result.append(path)
+    return result
+
+
 class GameMetadataWindow(Gtk.Window):
-    def __init__(self, parent, game, on_save):
+    def __init__(self, parent, game, on_save, profile_names=()):
         super().__init__(title=_("Library details"), transient_for=parent, modal=True)
         self.game = game
         self.on_save = on_save
-        self.set_default_size(460, 360)
+        self.set_default_size(460, 500)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         root.set_margin_top(18)
@@ -74,6 +88,28 @@ class GameMetadataWindow(Gtk.Window):
         self.tags_entry.set_placeholder_text(_("co-op, backlog, controller"))
         root.append(self.tags_entry)
 
+        profile_label = Gtk.Label(label=_("Launch profile (optional)"))
+        profile_label.set_halign(Gtk.Align.START)
+        root.append(profile_label)
+        self.profile_entry = Gtk.Entry()
+        self.profile_entry.set_text(str(getattr(game, "launch_profile", "") or ""))
+        self.profile_entry.set_placeholder_text(_("Example: Gamescope"))
+        profile_hint = ", ".join(str(name) for name in profile_names if name)
+        if profile_hint:
+            self.profile_entry.set_tooltip_text(_("Available profiles: ") + profile_hint)
+        else:
+            self.profile_entry.set_tooltip_text(_("Profiles are stored in launch-profiles.json"))
+        root.append(self.profile_entry)
+
+        saves_label = Gtk.Label(label=_("Save paths (comma separated, optional)"))
+        saves_label.set_halign(Gtk.Align.START)
+        root.append(saves_label)
+        self.save_paths_entry = Gtk.Entry()
+        self.save_paths_entry.set_text(", ".join(getattr(game, "save_paths", []) or []))
+        self.save_paths_entry.set_placeholder_text(_("drive_c/users/steamuser/Documents/My Games/Game"))
+        self.save_paths_entry.set_tooltip_text(_("Relative paths are resolved inside the Wine prefix"))
+        root.append(self.save_paths_entry)
+
         notes_label = Gtk.Label(label=_("Notes"))
         notes_label.set_halign(Gtk.Align.START)
         root.append(notes_label)
@@ -100,10 +136,13 @@ class GameMetadataWindow(Gtk.Window):
     def _save(self, _button):
         buffer_ = self.notes_view.get_buffer()
         notes = buffer_.get_text(buffer_.get_start_iter(), buffer_.get_end_iter(), True).strip()
+        save_paths = normalize_save_paths(self.save_paths_entry.get_text())
         self.on_save(
             bool(self.favorite_switch.get_active()),
             normalize_tags(self.tags_entry.get_text()),
             notes,
             int(self.rating_spin.get_value()),
+            self.profile_entry.get_text().strip(),
+            save_paths,
         )
         self.close()
