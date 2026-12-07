@@ -3,6 +3,7 @@
 import colorsys
 import filecmp
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -11,6 +12,12 @@ import threading
 import warnings
 import weakref
 from pathlib import Path
+
+# Some Mesa/Wayland combinations crash GTK's default ngl renderer when the
+# Carousel composites multiple transformed cover cards.  Keep the stable GL
+# renderer as the default while allowing advanced users to override it.
+os.environ.setdefault("GSK_RENDERER", "gl")
+
 import gi
 import vdf
 from datetime import datetime
