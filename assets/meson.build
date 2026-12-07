@@ -22,6 +22,9 @@ install_data(
 
 install_data(
   'larp-launcher.svg',
+  # The SVG uses a relative image href. Keep the raster beside the icon so
+  # GTK, desktop launchers, and icon themes can resolve it from any prefix.
+  'larp-launcher.png',
   'faugus-launcher.svg',
   'faugus-mono.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
