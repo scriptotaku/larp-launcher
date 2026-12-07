@@ -21,7 +21,6 @@ install_data(
 )
 
 install_data(
-  'larp-launcher.png',
   'larp-launcher.svg',
   'faugus-launcher.svg',
   'faugus-mono.svg',
