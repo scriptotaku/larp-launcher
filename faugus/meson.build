@@ -54,6 +54,7 @@ py.install_sources(
   'tray_only.py',
   'tray_sni.py',
   'ui_design.py',
+  'window_utils.py',
   'utils.py',
   subdir: 'faugus',
 )
