@@ -79,8 +79,11 @@ LAUNCHER_EXE_PATHS = {
 os.makedirs(FAUGUS_LAUNCHER_SHARE_DIR, exist_ok=True)
 os.makedirs(FAUGUS_LAUNCHER_DIR, exist_ok=True)
 os.makedirs(FAUGUS_LAUNCHER_STATE_DIR, exist_ok=True)
-if fix_legacy_shortcut_icons():
-    os.execv(sys.executable, [sys.executable, '-m', 'faugus.launcher'] + sys.argv[1:])
+# Migrations run before the UI is created.  The old implementation restarted
+# the process when artwork moved directories, which was surprising on Wayland
+# and could look like a failed app launch.  The migrated paths are consumed by
+# the normal startup below, so no replacement process is needed.
+fix_legacy_shortcut_icons()
 
 _ = setup_gettext('faugus-launcher')
 
@@ -771,25 +774,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         else:
             self.setup_interface(True)
 
-        right_click = Gtk.GestureClick()
-        right_click.set_button(Gdk.BUTTON_SECONDARY)
-
-        def on_right_click(gesture, n_press, x, y):
-            item = self.flowbox.get_child_at_pos(int(x), int(y))
-            self.on_item_right_click(item, x, y)
-
-        right_click.connect("released", on_right_click)
-        self.flowbox.add_controller(right_click)
+        self._wire_flowbox_runtime()
 
         file_drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         file_drop_target.connect("drop", self.on_window_file_drop)
         self.add_controller(file_drop_target)
-
-        def on_selected_children_changed(*_):
-            GLib.idle_add(self.update_icon)
-            GLib.idle_add(self.queue_background_sync)
-
-        self.flowbox.connect("selected-children-changed", on_selected_children_changed)
 
         GLib.idle_add(self.ensure_tray_daemon)
 
@@ -1530,14 +1519,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not self.system_tray:
             if running:
                 self.call_tray_daemon("Shutdown", connection=connection)
-                self.on_quit()
-                return True
+                return False
             return False
 
         if running and force_restart:
             self.call_tray_daemon("Restart", GLib.Variant("(b)", (True,)), connection)
-            self.on_quit()
-            return True
+            return False
 
         if not running:
             tray_only_spawn(["faugus.tray_only", "--hide"])
@@ -2281,10 +2268,64 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             GLib.timeout_add(100, grab_initial_focus)
 
-        self.connect("map", on_first_map)
-        key_controller = Gtk.EventControllerKey()
-        key_controller.connect("key-pressed", self.on_key_press_event)
-        self.add_controller(key_controller)
+        if not getattr(self, "_startup_map_hook_installed", False):
+            self._startup_map_hook_installed = True
+            self.connect("map", on_first_map)
+        if not getattr(self, "_main_key_controller_installed", False):
+            self._main_key_controller_installed = True
+            key_controller = Gtk.EventControllerKey()
+            key_controller.connect("key-pressed", self.on_key_press_event)
+            self.add_controller(key_controller)
+
+    def _wire_flowbox_runtime(self):
+        """Attach behavior that must survive an in-place interface rebuild."""
+        right_click = Gtk.GestureClick()
+        right_click.set_button(Gdk.BUTTON_SECONDARY)
+
+        def on_right_click(gesture, n_press, x, y):
+            item = self.flowbox.get_child_at_pos(int(x), int(y))
+            self.on_item_right_click(item, x, y)
+
+        right_click.connect("released", on_right_click)
+        self.flowbox.add_controller(right_click)
+
+        def on_selected_children_changed(*_):
+            GLib.idle_add(self.update_icon)
+            GLib.idle_add(self.queue_background_sync)
+
+        self.flowbox.connect("selected-children-changed", on_selected_children_changed)
+
+    def rebuild_interface_mode(self):
+        """Rebuild only the central widget tree when the view mode changes.
+
+        GTK keeps the window and its surface alive, so changing List/Grid/Covers/
+        Carrousel is a seamless view transition instead of an application restart.
+        """
+        if getattr(self, "_rebuilding_interface", False):
+            return
+
+        self._rebuilding_interface = True
+        try:
+            if self.get_child() is not None:
+                self.set_child(None)
+
+            # These references belong to the old mode-specific widget tree.  The
+            # next setup creates fresh widgets and avoids stale parent pointers.
+            for name in (
+                "stack_main", "power_overlay", "main_hbox", "right_vbox",
+                "bottom_bar", "bottom_bar_wrapper", "list_hbox", "box_top",
+                "box_bottom", "carrousel_box", "overview_panel",
+                "library_header", "quick_filter_bar", "empty_state",
+                "empty_state_card",
+            ):
+                self.__dict__.pop(name, None)
+
+            self.setup_interface(self.interface_mode != "List")
+            self._wire_flowbox_runtime()
+            self.select_first_child_when_ready()
+            self.present()
+        finally:
+            self._rebuilding_interface = False
 
     def _is_fullscreen(self):
         try:
@@ -4301,6 +4342,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         for key in changed:
             setattr(self, key, new_options[key])
 
+        if "interface_mode" in changed and not getattr(self, "_rebuilding_interface", False):
+            self.rebuild_interface_mode()
+
         if changed & {"categories_enabled", "sort_enabled"}:
             self.arrange_action_buttons()
 
@@ -5938,13 +5982,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.mono_icon != new_mono_icon
         )
 
-        if tray_needs_reload and new_system_tray and not self.tray_daemon_running()[1]:
-            os.execv(sys.executable, [sys.executable, '-m', 'faugus.tray_only'])
-
         self.system_tray = new_system_tray
         self.mono_icon = new_mono_icon
 
-        return tray_needs_reload and self.ensure_tray_daemon(force_restart=True)
+        # Starting or stopping the tray daemon is independent of the launcher
+        # surface.  Never replace this process when a setting changes; the
+        # daemon can be started/stopped over D-Bus in place.
+        if not tray_needs_reload:
+            return False
+        self.ensure_tray_daemon(force_restart=True)
+        return False
 
     def on_settings_dialog_response(self, dialog, response_id, settings_dialog):
         if faugus_backup:
@@ -5962,32 +6009,46 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             if not self.validate_settings_fields(settings_dialog, settings_dialog.entry_default_prefix.get_text()):
                 return
 
+            next_theme_engine = settings_dialog.combobox_theme_engine.get_active_id()
+            self.theme_engine = next_theme_engine
+            apply_theme_engine(next_theme_engine)
             apply_interface_customization(
                 settings_dialog.interface_theme,
                 settings_dialog.accent_color,
-                self.theme_engine,
+                next_theme_engine,
             )
-            self.apply_overview_panel_width()
+            self.interface_theme = settings_dialog.interface_theme
+            self.accent_color = settings_dialog.accent_color
+            self.update_placeholder_accent_css()
+            self.update_widget_color_css()
 
-            self.save_interface_settings()
+            next_title_mode = settings_dialog.combobox_title_bar.get_active_id()
+            self.header_bar = next_title_mode == "gtk"
+            self.hide_title_bar = next_title_mode == "hidden"
+            if next_title_mode == "gtk":
+                self.set_titlebar(Gtk.HeaderBar())
+            elif next_title_mode == "hidden":
+                self.set_titlebar(Gtk.Box(visible=False))
+            else:
+                self.set_titlebar(None)
+
+            self.background_color = settings_dialog.background_color_button.get_rgba().to_string()
+            self.apply_background_mode_live(settings_dialog.combobox_background.get_active_id())
+            self.widget_color_mode = settings_dialog.combobox_widget_color.get_active_id()
+            self.update_widget_color_css()
+
+            interface_options = settings_dialog.get_interface_options()
             settings_dialog.update_config_file()
+            self.apply_interface_options(**interface_options)
+            self.apply_overview_panel_width()
+            self.save_interface_settings()
             self.manage_autostart_file(settings_dialog.checkbox_autostart.get_active(), settings_dialog.checkbox_minimized_startup.get_active())
 
-            if self.apply_tray_settings(settings_dialog.checkbox_system_tray.get_active(), settings_dialog.checkbox_mono_icon.get_active()):
-                return
-
-            if (self.interface_mode != settings_dialog.combobox_interface.get_active_id()
-                    or self.background_mode != settings_dialog.combobox_background.get_active_id()
-                    or self.widget_color_mode != settings_dialog.combobox_widget_color.get_active_id()
-                    or self.theme_engine != settings_dialog.combobox_theme_engine.get_active_id()
-                    or self.language != settings_dialog.combobox_language.get_active_id()
-                    or self.header_bar != (settings_dialog.combobox_title_bar.get_active_id() == "gtk")
-                    or self.hide_title_bar != (settings_dialog.combobox_title_bar.get_active_id() == "hidden")):
-                os.execv(sys.executable, [sys.executable, '-m', 'faugus.launcher'] + sys.argv[1:])
+            self.apply_tray_settings(settings_dialog.checkbox_system_tray.get_active(), settings_dialog.checkbox_mono_icon.get_active())
 
             settings_dialog.update_envar_file()
-
-            self.load_config()
+            self.language = settings_dialog.combobox_language.get_active_id()
+            self.startup_window_size = settings_dialog.combobox_startup_window_size.get_active_id()
 
             destroy_and_release(settings_dialog)
 
@@ -8321,6 +8382,12 @@ class Settings(Gtk.Dialog):
     def on_combobox_interface_changed(self, combobox):
         active_id = combobox.get_active_id()
 
+        # View changes are safe to apply while the settings window is open.
+        # Rebuilding the central widget tree keeps the existing application
+        # surface alive and avoids the disruptive old process restart.
+        if active_id and active_id != self.parent.interface_mode:
+            self.parent.apply_interface_options(interface_mode=active_id)
+
         covers_or_carrousel = active_id in ("Covers", "Carrousel")
         covers_carrousel_tip = _("Covers or Carrousel mode")
 
@@ -8445,6 +8512,7 @@ class Settings(Gtk.Dialog):
         else:
             max_children = 20
         return {
+            "interface_mode": self.combobox_interface.get_active_id(),
             "labels_enabled": self.checkbox_labels.get_active(),
             "zoom_enabled": self.checkbox_zoom.get_active(),
             "auto_hide_enabled": self.checkbox_auto_hide.get_active(),

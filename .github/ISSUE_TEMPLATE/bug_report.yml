@@ -48,7 +48,7 @@ body:
       description: |
         Run Faugus in a terminal and check if any errors appear when the issue occurs:
         - Native: `faugus-launcher`
-        - Flatpak: `flatpak run io.github.Faugus.faugus-launcher`
+        - Flatpak: `flatpak run io.github.faugus.faugus-launcher`
         - AppImage: run the AppImage file
 
         If any errors appear, paste them here.

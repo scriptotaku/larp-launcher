@@ -31,5 +31,11 @@ install_data(
 install_data(
   'larp-launcher.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
-  rename: 'io.github.Faugus.faugus-launcher.svg',
+  rename: 'io.github.faugus.faugus-launcher.svg',
+)
+
+install_data(
+  'hicolor.index.theme',
+  install_dir: get_option('datadir') / 'icons' / 'hicolor',
+  rename: 'index.theme',
 )

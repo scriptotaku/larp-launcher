@@ -53,7 +53,7 @@
     <content_attribute id="drugs-alcohol">none</content_attribute>
     <content_attribute id="language-profanity">none</content_attribute>
   </content_rating>
-  <launchable type="desktop-id">io.github.Faugus.faugus-launcher.desktop</launchable>
+  <launchable type="desktop-id">io.github.faugus.faugus-launcher.desktop</launchable>
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/Faugus/faugus-launcher/1300d99/screenshots/main-list.png</image>

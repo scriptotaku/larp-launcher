@@ -12,7 +12,7 @@ fi
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$SCRIPT_DIR"
 
-APP_ID="io.github.Faugus.faugus-launcher"
+APP_ID="io.github.faugus.faugus-launcher"
 REPO_URL="https://github.com/scriptotaku/larp-launcher"
 VERSION="$TAG-$PKGREL"
 ARCH=$(uname -m)
@@ -79,8 +79,16 @@ mkdir -p "$VENDOR_DIR"
 python3 -m pip install --target="$VENDOR_DIR" --no-compile \
     --only-binary=psutil requests vdf icoextract pefile psutil
 
-DESKTOP_SRC="$APPDIR/usr/share/applications/$APP_ID.desktop"
+DESKTOP_SRC=$(find "$APPDIR/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' -print -quit)
 ICON_SVG_SRC="$APPDIR/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg"
+if [ ! -f "$ICON_SVG_SRC" ]; then
+    ICON_SVG_SRC=$(find "$APPDIR/usr/share/icons/hicolor/scalable/apps" -maxdepth 1 -type f -name '*.svg' -print -quit)
+fi
+
+if [ -z "$DESKTOP_SRC" ] || [ ! -f "$ICON_SVG_SRC" ]; then
+    echo "The build did not install a desktop file and application icon" >&2
+    exit 1
+fi
 ICON_PNG_SRC="$SOURCE_DIR/assets/larp-launcher.png"
 
 cp "$DESKTOP_SRC" "$APPDIR/$APP_ID.desktop"

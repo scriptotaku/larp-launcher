@@ -1,0 +1,15 @@
+[Icon Theme]
+Name=hicolor
+Comment=Fallback icon theme for Larp Launcher
+Inherits=
+Directories=scalable/actions,scalable/apps
+
+[scalable/actions]
+Size=16
+Type=Scalable
+Context=Actions
+
+[scalable/apps]
+Size=48
+Type=Scalable
+Context=Applications

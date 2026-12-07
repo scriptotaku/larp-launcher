@@ -1,7 +1,7 @@
 # Maintainer: scriptotaku
 
 pkgname=larp-launcher
-pkgver=2.5.5
+pkgver=2.6.1
 pkgrel=1
 pkgdesc="A simple and lightweight app for running Windows games using UMU-Launcher"
 arch=('any')
