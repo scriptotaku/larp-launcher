@@ -646,6 +646,198 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 background-image: none;
                 box-shadow: none;
             }
+
+            /* Cover art is content, not a glowing button. */
+            entry.flowbox-entry.cover-container,
+            entry.flowbox-entry.cover-container:hover:not(:selected),
+            entry.flowbox-entry.cover-container:selected,
+            entry.flowbox-entry.cover-container:selected:focus {
+                transform: none;
+                box-shadow: none;
+                background: transparent;
+            }
+            entry.flowbox-entry.cover-container .game {
+                border: 1px solid #30333b;
+                border-radius: 10px;
+                background: #191b20;
+            }
+            entry.flowbox-entry.cover-container:hover .game {
+                border-color: #56616a;
+            }
+            entry.flowbox-entry.cover-container:selected .game,
+            entry.flowbox-entry.carrousel-current .game {
+                border: 2px solid #e0a24b;
+                background: #22252c;
+            }
+
+            /* LARP workspace: a quiet graphite shell keeps game artwork in
+             * focus and gives every surface one predictable visual role. */
+            window.main-window,
+            window.main-window > * {
+                background-color: #101114;
+                color: #f1f3f5;
+                font-family: Cantarell, Inter, sans-serif;
+            }
+            .launcher-sidebar {
+                min-width: 214px;
+                padding: 18px 12px 14px 12px;
+                background-color: #14161a;
+                border-right: 1px solid #30333b;
+            }
+            .sidebar-brand {
+                padding: 4px 8px 20px 8px;
+            }
+            .sidebar-brand-mark {
+                min-width: 34px;
+                min-height: 34px;
+                padding: 7px;
+                border-radius: 10px;
+                background-color: #22252c;
+            }
+            .sidebar-brand-name {
+                font-size: 15px;
+                font-weight: 800;
+                color: #f1f3f5;
+            }
+            .sidebar-brand-caption {
+                font-size: 11px;
+                color: #737985;
+            }
+            .sidebar-section-label {
+                margin: 12px 10px 6px 10px;
+                font-size: 10px;
+                font-weight: 800;
+                letter-spacing: 0.08em;
+                color: #737985;
+            }
+            button.sidebar-item {
+                min-height: 38px;
+                margin: 2px 0;
+                padding: 0 10px;
+                border-radius: 8px;
+                border: 1px solid transparent;
+                background: transparent;
+                color: #a1a6b0;
+                font-size: 13px;
+                font-weight: 650;
+            }
+            button.sidebar-item:hover {
+                background-color: #22252c;
+                color: #f1f3f5;
+            }
+            button.sidebar-item.selected {
+                background-color: #2a2d35;
+                border-color: #3b414b;
+                color: #f1f3f5;
+            }
+            button.sidebar-item.selected image {
+                color: #e0a24b;
+            }
+            .sidebar-spacer { min-height: 12px; }
+            .content-shell { background-color: #101114; }
+            .content-toolbar {
+                min-height: 60px;
+                padding: 12px 22px 10px 22px;
+                border-bottom: 1px solid #24272d;
+                background-color: #101114;
+            }
+            .content-page-title {
+                font-size: 22px;
+                font-weight: 800;
+                color: #f1f3f5;
+            }
+            .content-page-caption {
+                font-size: 12px;
+                color: #737985;
+            }
+            .library-header {
+                margin: 18px 22px 8px 22px;
+                padding: 0;
+                border: none;
+                border-radius: 0;
+                background: transparent;
+                box-shadow: none;
+            }
+            .library-identity { min-width: 0; }
+            .brand-kicker {
+                font-size: 10px;
+                letter-spacing: 0.08em;
+                color: #737985;
+            }
+            .brand-title { font-size: 24px; font-weight: 800; }
+            .brand-subtitle { font-size: 12px; color: #a1a6b0; }
+            .library-stat-chip {
+                min-width: 0;
+                padding: 2px 10px;
+                border: none;
+                border-radius: 6px;
+                background: transparent;
+            }
+            .library-stat-value { font-size: 14px; font-weight: 750; }
+            .library-stat-label { font-size: 10px; color: #737985; }
+            button.library-queue-button {
+                min-height: 34px;
+                border: 1px solid #3b414b;
+                border-radius: 8px;
+                background: #191b20;
+                font-size: 12px;
+            }
+            .quick-filter-bar {
+                margin: 0 22px 4px 22px;
+                padding: 0 0 10px 0;
+                border-bottom: 1px solid #24272d;
+            }
+            button.quick-filter {
+                min-height: 30px;
+                padding: 3px 10px;
+                border: 1px solid transparent;
+                border-radius: 7px;
+                background: transparent;
+                color: #a1a6b0;
+            }
+            button.quick-filter:hover { background: #22252c; color: #f1f3f5; }
+            button.quick-filter.selected {
+                border-color: #3b414b;
+                background: #2a2d35;
+                color: #f1f3f5;
+            }
+            .launcher-toolbar {
+                margin: 0 22px 8px 22px;
+                padding: 0;
+                border: none;
+                border-radius: 0;
+                background: transparent;
+                box-shadow: none;
+            }
+            window.main-window .launcher-toolbar .main-control,
+            window.main-window .main-control {
+                min-height: 36px;
+                border-radius: 8px;
+                border: 1px solid #30333b;
+                background: #191b20;
+                color: #f1f3f5;
+            }
+            window.main-window .launcher-toolbar .suggested-action {
+                border-color: #e0a24b;
+                background: #e0a24b;
+                color: #19140c;
+            }
+            window.main-window entry.main-control {
+                background: #191b20;
+                border-color: #30333b;
+            }
+            .empty-state-card {
+                min-width: 360px;
+                padding: 26px 30px;
+                border: 1px solid #30333b;
+                border-radius: 12px;
+                background: #191b20;
+                box-shadow: none;
+            }
+            .overview-panel { background: #191b20; border: 1px solid #30333b; border-radius: 12px; }
+            .dashboard-card, .diagnostic-row { border-color: #30333b; background: #191b20; }
+            popover.command-palette contents,
+            popover.toolbar-menu contents { background: #191b20; border: 1px solid #3b414b; }
         """, Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
         add_css_once("launcher_design_tokens", build_theme_css(), Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
         load_frame_css()
@@ -1872,7 +2064,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.button_more.add_css_class("main-control")
         self.button_more.set_size_request(92, 50)
         self.button_more.set_tooltip_text(
-            _("More actions: edit, import, statistics, storage, sessions, settings, and stop all")
+            _("Selection and session actions")
         )
         more_popover = Gtk.Popover()
         more_popover.add_css_class("toolbar-menu")
@@ -1886,11 +2078,6 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         more_box.append(more_heading)
         for more_button in (
             self.button_bulk_edit,
-            self.button_import,
-            self.button_statistics,
-            self.button_storage,
-            self.button_session_center,
-            self.button_settings,
             self.button_kill,
         ):
             more_button.add_css_class("toolbar-menu-item")
@@ -2143,7 +2330,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.setup_dnd_for_widget = setup_dnd_for_widget
 
         if is_big:
-            self.flowbox.set_halign(Gtk.Align.CENTER)
+            # Use the available content width instead of floating a small
+            # centered cluster in a large empty viewport.
+            self.flowbox.set_halign(Gtk.Align.FILL)
             self.flowbox.set_valign(Gtk.Align.CENTER)
         else:
             self.flowbox.set_halign(Gtk.Align.FILL)
@@ -2197,12 +2386,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         self.build_library_header()
         self.build_quick_filter_bar()
+        self.sidebar = self.build_sidebar()
 
         if is_big:
             self.main_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             self.stack_main.add_child(self.main_hbox)
 
             right_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            right_vbox.add_css_class("content-shell")
+            self.main_hbox.append(self.sidebar)
             self.main_hbox.append(self.build_background_container(right_vbox))
 
             self.right_vbox = right_vbox
@@ -2267,11 +2459,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.box_bottom.append(self.auto_hide.wrap(grid_controls, "bottom"))
 
             list_container = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            list_container.append(box_top)
             list_container.append(self.box_bottom)
+            list_container.append(box_top)
 
-            self.list_hbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.list_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             self.stack_main.add_child(self.list_hbox)
+            self.list_hbox.append(self.sidebar)
             self.list_hbox.append(self.build_background_container(list_container))
 
         update_sort_data()
@@ -2392,7 +2585,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 "stack_main", "power_overlay", "main_hbox", "right_vbox",
                 "bottom_bar", "bottom_bar_wrapper", "list_hbox", "box_top",
                 "box_bottom", "carrousel_box", "overview_panel",
-                "library_header", "quick_filter_bar", "empty_state",
+                "library_header", "quick_filter_bar", "sidebar", "empty_state",
                 "empty_state_card",
             ):
                 self.__dict__.pop(name, None)
@@ -4149,8 +4342,87 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.top_bar_wrapper = self.auto_hide.wrap(Gtk.WindowHandle(child=top_bar) if self.titlebar_hidden() else top_bar, "top")
             self.box_top.prepend(self.top_bar_wrapper)
 
+    def build_sidebar(self):
+        """Build the focused primary navigation for the library workspace."""
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sidebar.add_css_class("launcher-sidebar")
+        sidebar.set_vexpand(True)
+
+        brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        brand.add_css_class("sidebar-brand")
+        mark = Gtk.Box()
+        mark.add_css_class("sidebar-brand-mark")
+        mark.append(new_icon_image("larp-launcher.svg", 22))
+        brand.append(mark)
+        brand_copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        name = Gtk.Label(label=PRODUCT_NAME, xalign=0)
+        name.add_css_class("sidebar-brand-name")
+        caption = Gtk.Label(label=_("Game library"), xalign=0)
+        caption.add_css_class("sidebar-brand-caption")
+        brand_copy.append(name)
+        brand_copy.append(caption)
+        brand.append(brand_copy)
+        sidebar.append(brand)
+
+        section = Gtk.Label(label=_("LIBRARY"), xalign=0)
+        section.add_css_class("sidebar-section-label")
+        sidebar.append(section)
+
+        def item(label, icon, callback, tooltip, selected=False):
+            button = Gtk.Button()
+            button.add_css_class("sidebar-item")
+            if selected:
+                button.add_css_class("selected")
+            content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            content.set_halign(Gtk.Align.START)
+            image = Gtk.Image.new_from_icon_name(icon)
+            image.set_pixel_size(17)
+            content.append(image)
+            text = Gtk.Label(label=label, xalign=0)
+            text.set_hexpand(True)
+            content.append(text)
+            button.set_child(content)
+            button.set_tooltip_text(tooltip)
+            try:
+                button.update_property([Gtk.AccessibleProperty.LABEL], [label])
+            except Exception:
+                pass
+            button.connect("clicked", callback)
+            sidebar.append(button)
+            return button
+
+        item(_("Library"), "view-grid-symbolic", lambda *_: self.apply_quick_filter("all", ""),
+             _("Browse every game in your library"), selected=True)
+        item(_("Favorites"), "starred-symbolic", lambda *_: self.apply_quick_filter("favorites", "is:favorite"),
+             _("Show games you marked as favorites"))
+        item(_("Recently played"), "document-open-recent-symbolic",
+             lambda *_: self.apply_quick_filter("recent", "", "lastplayed"),
+             _("Show your most recently played games"))
+        item(_("Collections"), "folder-symbolic", lambda *_: self.on_button_manage_collections(),
+             _("Organize games into collections"))
+        item(_("Import games"), "document-open-symbolic", lambda *_: self.on_button_import_clicked(None),
+             _("Scan Steam, Lutris, Heroic, or a folder for games"))
+
+        tools_label = Gtk.Label(label=_("TOOLS"), xalign=0)
+        tools_label.add_css_class("sidebar-section-label")
+        sidebar.append(tools_label)
+        item(_("Sessions"), "media-playlist-repeat-symbolic", lambda *_: self.on_button_session_center_clicked(None),
+             _("Review active and recent game sessions"))
+        item(_("Statistics"), "view-list-symbolic", lambda *_: self.on_button_statistics_clicked(None),
+             _("Review playtime and library activity"))
+        item(_("Storage"), "drive-harddisk-symbolic", lambda *_: self.on_button_storage_clicked(None),
+             _("Inspect tracked game and prefix storage"))
+
+        spacer = Gtk.Box()
+        spacer.add_css_class("sidebar-spacer")
+        spacer.set_vexpand(True)
+        sidebar.append(spacer)
+        item(_("Settings"), "preferences-system-symbolic", lambda *_: self.on_button_settings_clicked(None),
+             _("Configure appearance, behavior, and launch options"))
+        return sidebar
+
     def build_library_header(self):
-        """Build the branded library masthead shared by every interface mode."""
+        """Build a compact library context row; navigation owns the branding."""
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         header.add_css_class("library-header")
         header.set_hexpand(True)
@@ -4160,21 +4432,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         identity.add_css_class("library-identity")
         identity.set_hexpand(True)
 
-        mark = Gtk.Box()
-        mark.add_css_class("brand-mark")
-        mark.set_valign(Gtk.Align.CENTER)
-        mark.append(new_icon_image("larp-launcher.svg", 36))
-        identity.append(mark)
-
         copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         copy.set_valign(Gtk.Align.CENTER)
-        kicker = Gtk.Label(label=_("YOUR LIBRARY"), xalign=0)
+        kicker = Gtk.Label(label=_("LIBRARY"), xalign=0)
         kicker.add_css_class("brand-kicker")
         copy.append(kicker)
-        title = Gtk.Label(label=PRODUCT_NAME, xalign=0)
+        title = Gtk.Label(label=_("Your games"), xalign=0)
         title.add_css_class("brand-title")
         copy.append(title)
-        subtitle = Gtk.Label(label=_("Everything you play, in one place"), xalign=0)
+        subtitle = Gtk.Label(label=_("Browse, launch, and manage your collection"), xalign=0)
         subtitle.add_css_class("brand-subtitle")
         copy.append(subtitle)
         identity.append(copy)
@@ -4369,6 +4635,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             overview_panel,
             getattr(self, "library_header", None),
             getattr(self, "quick_filter_bar", None),
+            getattr(self, "bottom_bar_wrapper", None),
         ):
             parent = widget.get_parent() if widget is not None else None
             if parent is not None:
@@ -4387,6 +4654,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.overview_panel = None
 
         scroll_box = self.scroll_box
+        # The command strip belongs to the page header, not a detached bottom
+        # dock.  Keeping it here also makes the primary actions discoverable
+        # when the library is scrolled.
+        self.right_vbox.append(self.bottom_bar_wrapper)
         self.right_vbox.append(self.library_header)
         self.right_vbox.append(self.quick_filter_bar)
         if self.carrousel_active():
@@ -4408,16 +4679,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 scroll_box.set_halign(Gtk.Align.FILL)
                 scroll_box.set_propagate_natural_width(False)
             if self.interface_mode == "Covers":
-                self.flowbox.set_margin_top(40)
-                self.flowbox.set_margin_bottom(40)
-                self.flowbox.set_margin_start(40)
-                self.flowbox.set_margin_end(40)
+                self.flowbox.set_margin_top(12)
+                self.flowbox.set_margin_bottom(20)
+                self.flowbox.set_margin_start(12)
+                self.flowbox.set_margin_end(12)
 
             self.right_vbox.append(self.wrap_content_with_position(scroll_box, overview_panel))
         else:
             self.right_vbox.append(scroll_box)
             scroll_box.set_vexpand(True)
-        self.right_vbox.append(self.bottom_bar_wrapper)
 
     def apply_interface_options(self, **new_options):
         changed = {key for key, value in new_options.items() if getattr(self, key) != value}
@@ -5625,7 +5895,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if playtime:
             parts.append(_("Played {}").format(playtime))
         if rating:
-            parts.append("★" * rating)
+            parts.append(_("Rating {}/5").format(rating))
         if tags:
             parts.append(" • ".join(tags[:2]))
         return "  ·  ".join(parts) if parts else _("Not played")
@@ -5641,9 +5911,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if self.interface_mode in ("Covers", "Carrousel"):
             hbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
-        game_label = Gtk.Label.new(
-            f"★ {game.title}" if getattr(game, "favorite", False) else game.title
-        )
+        game_label = Gtk.Label.new(game.title)
         game_label.add_css_class("game-label")
 
         source_name = getattr(game, "source", "") or getattr(game, "runner", "")
