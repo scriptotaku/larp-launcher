@@ -3,13 +3,13 @@ install_data(
   install_dir: get_option('datadir') / 'metainfo',
 )
 
-icon_name = 'io.github.Faugus.faugus-launcher'
+icon_name = 'io.github.faugus.faugus-launcher'
 
-faugus_launcher_out = 'io.github.Faugus.faugus-launcher.desktop'
-faugus_shortcut_out = 'io.github.Faugus.faugus-launcher.shortcut.desktop'
+faugus_launcher_out = 'io.github.faugus.faugus-launcher.desktop'
+faugus_shortcut_out = 'io.github.faugus.faugus-launcher.shortcut.desktop'
 
 faugus_launcher_desktop = configure_file(
-  input: 'io.github.Faugus.faugus-launcher.desktop.in',
+  input: 'io.github.faugus.faugus-launcher.desktop.in',
   output: faugus_launcher_out,
   configuration: {
     'ICON': icon_name,
@@ -21,7 +21,7 @@ faugus_launcher_desktop = configure_file(
 )
 
 faugus_shortcut_desktop = configure_file(
-  input: 'io.github.Faugus.faugus-launcher.shortcut.desktop.in',
+  input: 'io.github.faugus.faugus-launcher.shortcut.desktop.in',
   output: faugus_shortcut_out,
   configuration: {
     'ICON': icon_name,
