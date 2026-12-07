@@ -2,6 +2,10 @@
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+# GTK's default renderer (ngl) can crash while compositing multiple Carousel
+# cards on some Mesa/Wayland combinations.  The GL renderer is stable there;
+# respect an explicit user override when another renderer is desired.
+export GSK_RENDERER="${GSK_RENDERER:-gl}"
 if [ -d "$SCRIPT_DIR/assets/icons" ]; then
 	export XDG_DATA_DIRS="$SCRIPT_DIR/assets:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 fi
