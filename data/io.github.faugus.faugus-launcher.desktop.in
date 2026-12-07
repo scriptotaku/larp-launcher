@@ -7,7 +7,10 @@ StartupNotify=true
 DBusActivatable=false
 Comment[pt_BR]=Gerencie e jogue seus jogos de Windows e Linux facilmente
 Comment[ru]=Управляйте играми для Windows и Linux и легко запускайте их
-Exec=@EXEC@ %f
+# App menus should open the UI directly. The tray bootstrap is kept for
+# background/shortcut entry points, but it can be unavailable or race with a
+# compositor shell when launched from a desktop menu.
+Exec=@EXEC@ --ui
 MimeType=application/x-ms-dos-executable;application/x-msi;application/x-ms-shortcut;application/x-bat;text/x-ms-regedit
 Icon=@ICON@
 Categories=Game;
