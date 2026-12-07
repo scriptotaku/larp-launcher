@@ -31,9 +31,12 @@ install_data(
 )
 
 install_data(
-  'larp-launcher.svg',
+  # Keep the desktop icon as a standalone raster.  The SVG aliases used to
+  # embed the PNG through a relative <image href>, which GTK's icon loader can
+  # crash on when the hicolor cache resolves the application ID icon.
+  'larp-launcher.png',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps',
-  rename: 'io.github.faugus.faugus-launcher.svg',
+  rename: 'io.github.faugus.faugus-launcher.png',
 )
 
 install_data(
