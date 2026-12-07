@@ -21,6 +21,7 @@ from faugus.providers import (
 from faugus.library_exchange import merge_game_definition, parse_game_definition
 from faugus.capsules import read_capsule
 from faugus.library_watch import diff_snapshots, snapshot_roots
+from faugus.window_utils import utility_header
 
 
 _STATUS_LABELS = {
@@ -36,6 +37,7 @@ class LibraryImportWindow(Gtk.Window):
     def __init__(self, parent, existing_library, prefix_root, on_apply,
                  on_import_definition=None, folder_snapshot=None):
         super().__init__(title="Import game libraries", transient_for=parent, modal=True)
+        utility_header(self, "Import game libraries")
         self.set_default_size(820, 620)
         self.existing_library = list(existing_library)
         self.prefix_root = prefix_root

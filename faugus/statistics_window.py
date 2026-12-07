@@ -10,6 +10,7 @@ from gi.repository import Gtk, GLib
 
 from faugus.statistics import SessionHistory, build_game_activity, build_statistics, export_statistics
 from faugus.play_goals import goal_summary
+from faugus.window_utils import add_close_button, utility_header
 
 
 def format_duration(seconds):
@@ -74,6 +75,7 @@ class GameActivityWindow(Gtk.Window):
         title = detail.get("title") or detail.get("game_id") or "Game activity"
         super().__init__(title=f"{title} activity", transient_for=parent, modal=True)
         self.set_default_size(520, 520)
+        utility_header(self, f"{title} activity")
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         content.set_margin_top(18)
         content.set_margin_bottom(18)
@@ -135,6 +137,7 @@ class StatisticsWindow(Gtk.Window):
         title = Gtk.Label(label="Statistics")
         title.add_css_class("title")
         header.set_title_widget(title)
+        add_close_button(self, header)
 
         export_button = Gtk.Button(label="Export")
         export_button.set_tooltip_text("Export a JSON snapshot of your local session history")

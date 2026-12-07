@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk
 
 from faugus.storage import collect_storage_report, format_bytes
+from faugus.window_utils import utility_header
 
 
 class StorageWindow(Gtk.Window):
@@ -27,17 +28,12 @@ class StorageWindow(Gtk.Window):
         root.set_margin_end(18)
         self.set_child(root)
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        title = Gtk.Label(label="Storage usage")
-        title.add_css_class("title-2")
-        title.set_halign(Gtk.Align.START)
-        title.set_hexpand(True)
-        header.append(title)
+        header = utility_header(self, "Storage usage")
         refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh.set_tooltip_text("Recalculate storage")
+        refresh.set_accessible_name("Recalculate storage")
         refresh.connect("clicked", lambda *_: self.refresh())
-        header.append(refresh)
-        root.append(header)
+        header.pack_start(refresh)
 
         self.summary = Gtk.Label(label="Calculating…", xalign=0)
         self.summary.set_wrap(True)

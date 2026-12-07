@@ -11,6 +11,7 @@ from gi.repository import Gdk, Gtk
 
 from faugus.diagnostic_bundle import create_diagnostic_bundle, create_diagnostic_report
 from faugus.compatibility_cockpit import build_cockpit
+from faugus.window_utils import utility_header
 
 _ = gettext.gettext
 
@@ -34,6 +35,7 @@ class DiagnosticsWindow(Gtk.Window):
         self.diagnostics = list(diagnostics)
         self.launch_command = launch_command
         self.on_relink = on_relink
+        utility_header(self, _("Launch diagnostics"))
 
         if bundle_game is not None:
             cockpit = Gtk.Expander(label=_("Compatibility Cockpit"), expanded=True)

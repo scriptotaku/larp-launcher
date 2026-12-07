@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from faugus.collections import Collection, load_collections, save_collections, upsert_collection
+from faugus.window_utils import utility_header
 
 
 class CollectionsWindow(Gtk.Window):
@@ -16,6 +17,7 @@ class CollectionsWindow(Gtk.Window):
         self.path = path
         self.on_changed = on_changed
         self.collections = load_collections(path)
+        utility_header(self, "Custom collections")
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         root.set_margin_top(16)

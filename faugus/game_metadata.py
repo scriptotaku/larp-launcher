@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from faugus.launch_targets import format_launch_targets, normalize_launch_targets
+from faugus.window_utils import utility_header
 
 _ = gettext.gettext
 
@@ -48,6 +49,7 @@ class GameMetadataWindow(Gtk.Window):
         self.game = game
         self.on_save = on_save
         self.set_default_size(460, 500)
+        utility_header(self, _("Library details"))
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         root.set_margin_top(18)

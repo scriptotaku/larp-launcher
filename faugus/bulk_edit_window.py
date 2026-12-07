@@ -7,11 +7,13 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from faugus.performance_presets import PRESETS
+from faugus.window_utils import utility_header
 
 
 class BulkEditWindow(Gtk.Window):
     def __init__(self, parent, count, on_apply):
         super().__init__(title=f"Bulk edit ({count} games)", transient_for=parent, modal=True)
+        utility_header(self, f"Bulk edit ({count} games)")
         self.on_apply = on_apply
         self.set_default_size(500, 360)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)

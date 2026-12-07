@@ -8,6 +8,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 from faugus.config_manager import ConfigManager
+from faugus.window_utils import utility_header
 
 
 SETUP_COMPLETE = "setup-complete"
@@ -41,6 +42,7 @@ class SetupWizard(Gtk.Window):
 
     def __init__(self, parent, on_complete):
         super().__init__(title="Larp Launcher setup", transient_for=parent, modal=True)
+        utility_header(self, "Larp Launcher setup")
         self.set_default_size(560, 320)
         self.on_complete = on_complete
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)

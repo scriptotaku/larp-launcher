@@ -12,6 +12,7 @@ from gi.repository import GLib, Gtk
 
 from faugus.session_center import ActiveSession, build_active_sessions, format_elapsed
 from faugus.utils import load_json_file
+from faugus.window_utils import utility_header
 
 
 class SessionCenterWindow(Gtk.Window):
@@ -25,6 +26,7 @@ class SessionCenterWindow(Gtk.Window):
         self.play_sessions = play_sessions
         self.on_stop = on_stop
         self._refresh_source = None
+        header = utility_header(self, "Session Center")
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.set_margin_top(18)
@@ -33,16 +35,11 @@ class SessionCenterWindow(Gtk.Window):
         root.set_margin_end(18)
         self.set_child(root)
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        title = Gtk.Label(label="Session Center", xalign=0)
-        title.add_css_class("title-2")
-        title.set_hexpand(True)
-        header.append(title)
         refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh.set_tooltip_text("Refresh active sessions")
+        refresh.set_accessible_name("Refresh active sessions")
         refresh.connect("clicked", lambda *_: self.refresh())
-        header.append(refresh)
-        root.append(header)
+        header.pack_start(refresh)
 
         self.summary = Gtk.Label(label="", xalign=0)
         self.summary.add_css_class("dim-label")
