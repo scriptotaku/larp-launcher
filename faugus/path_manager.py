@@ -8,11 +8,11 @@ from pathlib import Path
 
 IS_FLATPAK = 'FLATPAK_ID' in os.environ or os.path.exists('/.flatpak-info')
 APPIMAGE_PATH = os.environ.get('APPIMAGE')
-APP_ID = 'io.github.Faugus.faugus-launcher'
+APP_ID = 'io.github.faugus.faugus-launcher'
 PRODUCT_NAME = 'Larp Launcher'
 TRAY_BUS_NAME = f'{APP_ID}.Tray'
-TRAY_OBJECT_PATH = '/io/github/Faugus/faugus_launcher/Tray'
-TRAY_INTERFACE = 'io.github.Faugus.Tray'
+TRAY_OBJECT_PATH = '/io/github/faugus/faugus_launcher/Tray'
+TRAY_INTERFACE = 'io.github.faugus.Tray'
 
 FAUGUS_SOURCE_ROOT = str(Path(__file__).resolve().parent.parent)
 
@@ -73,6 +73,9 @@ class PathManager:
         source_path = os.path.join(FAUGUS_SOURCE_ROOT, 'assets', filename)
         if os.path.exists(source_path):
             return source_path
+        user_path = PathManager.user_data('faugus-launcher', filename)
+        if os.path.exists(user_path):
+            return user_path
         return PathManager.system_data('faugus-launcher', filename)
 
     @staticmethod
@@ -80,6 +83,9 @@ class PathManager:
         icon_paths = [
             os.path.join(FAUGUS_SOURCE_ROOT, 'assets', icon_name),
             PathManager.user_data('icons', icon_name),
+            PathManager.user_data('icons/hicolor/scalable/actions', icon_name),
+            PathManager.user_data('icons/hicolor/scalable/apps', icon_name),
+            PathManager.user_data('faugus-launcher', icon_name),
             PathManager.system_data('icons/hicolor/scalable/actions', icon_name),
             PathManager.system_data('icons/hicolor/scalable/apps', icon_name),
             PathManager.system_data('icons', icon_name)

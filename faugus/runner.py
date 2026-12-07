@@ -26,7 +26,7 @@ from faugus.path_manager import PRODUCT_NAME
 from faugus.launch_profiles import resolve_profile
 from faugus.launch_targets import resolve_launch_target
 
-GLib.set_prgname("io.github.Faugus.faugus-launcher")
+GLib.set_prgname("io.github.faugus.faugus-launcher")
 
 os.makedirs(COMPATIBILITY_DIR, exist_ok=True)
 fix_legacy_shortcut_icons()

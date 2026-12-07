@@ -226,6 +226,10 @@ def safe_load_pixbuf(path, w=None, h=None, keep_aspect_ratio=False):
 
 def new_icon_image(icon_filename, size=16):
     path = PathManager.get_icon(icon_filename)
+    if not os.path.exists(path):
+        image = Gtk.Image.new_from_icon_name("application-x-executable")
+        image.set_pixel_size(size)
+        return image
     icon = Gio.FileIcon.new(Gio.File.new_for_path(path))
     image = Gtk.Image.new_from_gicon(icon)
     image.set_pixel_size(size)

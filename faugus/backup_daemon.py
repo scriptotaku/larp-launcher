@@ -264,7 +264,7 @@ def list_game_prefixes_with_shortcuts():
 
 def send_desktop_notification(title, body):
     try:
-        icon = Gio.ThemedIcon.new("io.github.Faugus.faugus-launcher")
+        icon = Gio.ThemedIcon.new("io.github.faugus.faugus-launcher")
         notification = {
             "title": GLib.Variant("s", title),
             "body": GLib.Variant("s", body),
@@ -518,7 +518,7 @@ _MODULE_DAEMON_ARGS = [sys.executable, "-m", "faugus.backup_daemon", "--daemon"]
 
 def _daemon_autostart_exec_args():
     if IS_FLATPAK:
-        return ["flatpak", "run", f"--command={LAUNCHER_PATH}", "io.github.Faugus.faugus-launcher", "--daemon"]
+        return ["flatpak", "run", f"--command={LAUNCHER_PATH}", "io.github.faugus.faugus-launcher", "--daemon"]
     if LAUNCHER_MODULE_ARGS:
         return _MODULE_DAEMON_ARGS
     return [LAUNCHER_PATH, "--daemon"]

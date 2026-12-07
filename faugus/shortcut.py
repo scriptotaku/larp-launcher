@@ -14,7 +14,7 @@ from faugus.utils import *
 from faugus.config_manager import *
 from faugus.migration import fix_legacy_shortcut_icons
 
-GLib.set_prgname("io.github.Faugus.faugus-launcher")
+GLib.set_prgname("io.github.faugus.faugus-launcher")
 
 _ = setup_gettext('faugus-launcher')
 
@@ -319,7 +319,7 @@ class CreateShortcut(Gtk.ApplicationWindow, HiDpiMixin, HookEntriesMixin, Launch
         if self.checkbox_discord_rpc.get_active():
             hook_args += f' --title {quote_desktop_exec_arg(title)} --exe {quote_desktop_exec_arg(self.file_path)}'
 
-        exec_prefix = f"flatpak run --command={LAUNCHER_PATH} io.github.Faugus.faugus-launcher" if IS_FLATPAK else LAUNCHER_PATH
+        exec_prefix = f"flatpak run --command={LAUNCHER_PATH} io.github.faugus.faugus-launcher" if IS_FLATPAK else LAUNCHER_PATH
         desktop_file_content = (
             f'[Desktop Entry]\n'
             f'Name={title}\n'
@@ -396,7 +396,7 @@ def main():
         theme_engine,
     )
 
-    app = Gtk.Application(application_id="io.github.Faugus.faugus-launcher")
+    app = Gtk.Application(application_id="io.github.faugus.faugus-launcher")
 
     def on_activate(app):
         win = CreateShortcut(exec_path)

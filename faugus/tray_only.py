@@ -100,7 +100,7 @@ def run_tray_entrypoint(launch_ui, console_mode=False):
         tray_connection = tray.connection
         if tray_connection:
             try:
-                action_group = Gio.DBusActionGroup.get(tray_connection, APP_ID, "/io/github/Faugus/faugus_launcher")
+                action_group = Gio.DBusActionGroup.get(tray_connection, APP_ID, "/io/github/faugus/faugus_launcher")
                 action_group.activate_action("quit", None)
             except GLib.Error:
                 pass

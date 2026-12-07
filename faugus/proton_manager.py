@@ -26,7 +26,7 @@ from faugus.runner_health import runner_sort_key, summarize_runners
 from faugus.utils import widget_children, hide_dialog_action_area, run_in_background, idle_add_while_open, IdComboBox, apply_titlebar_preference, get_effective_accent_rgb
 from faugus.ui_design import apply_control_help
 
-GLib.set_prgname("io.github.Faugus.faugus-launcher")
+GLib.set_prgname("io.github.faugus.faugus-launcher")
 
 _ = setup_gettext('faugus-launcher')
 

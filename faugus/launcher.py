@@ -6032,8 +6032,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if autostart_enabled:
             hide_arg = " --hide" if minimized_startup_enabled else ""
             if IS_FLATPAK:
-                exec_cmd = "flatpak run io.github.Faugus.faugus-launcher"
-                icon = "io.github.Faugus.faugus-launcher"
+                exec_cmd = "flatpak run io.github.faugus.faugus-launcher"
+                icon = "io.github.faugus.faugus-launcher"
             else:
                 exec_cmd = f"{LAUNCHER_PATH} {LAUNCHER_MODULE_ARGS}"
                 icon = "faugus-launcher"
@@ -7275,10 +7275,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 if IS_FLATPAK:
                     if IS_STEAM_FLATPAK:
                         exe = '"flatpak-spawn"'
-                        launch_options = f'--host flatpak run --command=/app/bin/faugus-launcher io.github.Faugus.faugus-launcher --game {game.gameid}'
+                        launch_options = f'--host flatpak run --command=/app/bin/faugus-launcher io.github.faugus.faugus-launcher --game {game.gameid}'
                     else:
                         exe = '"flatpak"'
-                        launch_options = f'run --command=/app/bin/faugus-launcher io.github.Faugus.faugus-launcher --game {game.gameid}'
+                        launch_options = f'run --command=/app/bin/faugus-launcher io.github.faugus.faugus-launcher --game {game.gameid}'
                 else:
                     if IS_STEAM_FLATPAK:
                         exe = '"flatpak-spawn"'
@@ -10887,7 +10887,7 @@ class AddGame(Gtk.Dialog, HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, Ad
 
 def build_desktop_file_content(title, exec_args, icon_path, working_directory, wm_class=None):
     if IS_FLATPAK:
-        exec_line = f'Exec=flatpak run --command={LAUNCHER_PATH} io.github.Faugus.faugus-launcher {LAUNCHER_MODULE_ARGS}{exec_args}\n'
+        exec_line = f'Exec=flatpak run --command={LAUNCHER_PATH} io.github.faugus.faugus-launcher {LAUNCHER_MODULE_ARGS}{exec_args}\n'
     else:
         exec_line = f'Exec={LAUNCHER_PATH} {LAUNCHER_MODULE_ARGS}{exec_args}\n'
 

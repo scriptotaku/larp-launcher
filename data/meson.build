@@ -13,7 +13,10 @@ faugus_launcher_desktop = configure_file(
   output: faugus_launcher_out,
   configuration: {
     'ICON': icon_name,
-    'EXEC': 'faugus-launcher',
+    # Desktop launchers do not always inherit ~/.local/bin in their PATH.
+    # Resolve the installed wrapper at configure time so app menus can launch
+    # a per-user install just as reliably as a system install.
+    'EXEC': join_paths(get_option('prefix'), get_option('bindir'), 'faugus-launcher'),
   }
 )
 
