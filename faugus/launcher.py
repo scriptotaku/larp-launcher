@@ -388,18 +388,53 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 color: alpha(@theme_fg_color, 0.62);
             }
             .launcher-toolbar {
-                margin: 5px 12px 12px 12px;
-                padding: 7px;
-                border: 1px solid alpha(@theme_fg_color, 0.11);
-                border-radius: 15px;
-                background-color: alpha(@window_bg_color, 0.74);
-                box-shadow: 0 5px 18px alpha(black, 0.18);
+                margin: 8px 12px 14px 12px;
+                padding: 6px;
+                border: 1px solid alpha(@theme_fg_color, 0.13);
+                border-radius: 14px;
+                background-color: alpha(@window_bg_color, 0.86);
+                box-shadow: 0 7px 22px alpha(black, 0.22);
             }
             window.main-window .main-control {
-                min-height: 38px;
-                border-radius: 11px;
-                border: 1px solid alpha(@theme_fg_color, 0.10);
+                min-height: 36px;
+                border-radius: 9px;
+                border: 1px solid alpha(@theme_fg_color, 0.12);
                 font-weight: 700;
+            }
+            window.main-window .launcher-toolbar .main-control {
+                padding-left: 13px;
+                padding-right: 13px;
+            }
+            window.main-window .launcher-toolbar .suggested-action {
+                background-color: alpha(@accent_bg_color, 0.24);
+                border-color: alpha(@accent_bg_color, 0.64);
+            }
+            window.main-window .launcher-toolbar .destructive-action {
+                color: @error_color;
+            }
+            popover.toolbar-menu contents {
+                min-width: 252px;
+                padding: 2px;
+            }
+            popover.toolbar-menu .toolbar-menu-item {
+                min-height: 38px;
+                border-radius: 8px;
+                font-weight: 650;
+            }
+            popover.toolbar-menu .toolbar-menu-item:hover,
+            popover.toolbar-menu .toolbar-menu-item:focus-visible {
+                background-color: alpha(@accent_bg_color, 0.16);
+            }
+            popover.game-context-menu contents {
+                min-width: 245px;
+            }
+            popover.game-context-menu modelbutton {
+                min-height: 34px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+            }
+            popover.game-context-menu modelbutton.destructive-action {
+                color: @error_color;
             }
             window.main-window entry.main-control {
                 padding-left: 13px;
@@ -800,7 +835,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             return
 
         self.play_icon = icon
-        self.button_play.set_child(new_icon_image(f"{icon}.svg"))
+        # Keep the primary action explicit in the toolbar.  An icon-only stop
+        # control was ambiguous (and looked like a stray skull in some themes).
+        self.button_play.set_child(None)
+        self.button_play.set_label(_("Stop") if is_running else _("Play"))
 
     def selected(self, carrousel_games=None):
         if self.carrousel_active():
@@ -1683,7 +1721,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.stack_main.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack_main.set_transition_duration(200)
 
-        def create_button(icon_name, callback, tooltip=None):
+        def create_button(icon_name, callback, tooltip=None, label=None):
             btn = Gtk.Button()
             btn.add_css_class("flash-btn")
             btn.add_css_class("main-control")
@@ -1700,40 +1738,51 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             btn.connect("clicked", trigger_flash)
             btn.connect("clicked", callback)
 
-            btn.set_size_request(50, 50)
-            btn.set_child(new_icon_image(f"{icon_name}.svg"))
+            if label:
+                btn.set_size_request(-1, 50)
+                btn.set_label(label)
+            else:
+                btn.set_size_request(50, 50)
+                btn.set_child(new_icon_image(f"{icon_name}.svg"))
             if tooltip:
                 btn.set_tooltip_text(tooltip)
             return btn
 
         self.button_add = create_button(
-            "faugus-add-symbolic", self.on_button_add_clicked, _("Add a game")
+            "faugus-add-symbolic", self.on_button_add_clicked, _("Add a game"), _("Add game")
         )
-        self.button_bulk_edit = Gtk.Button(label=_("Bulk edit"))
+        self.button_bulk_edit = Gtk.Button(label=_("Edit selected"))
         self.button_bulk_edit.add_css_class("main-control")
         self.button_bulk_edit.set_tooltip_text(_("Edit selected games"))
         self.button_bulk_edit.connect("clicked", self.on_button_bulk_edit_clicked)
         self.button_import = create_button(
-            "faugus-import-symbolic", self.on_button_import_clicked, _("Import libraries")
+            "faugus-import-symbolic", self.on_button_import_clicked, _("Import libraries"), _("Import")
         )
         self.button_statistics = create_button(
-            "faugus-statistics-symbolic", self.on_button_statistics_clicked, _("Open play statistics")
+            "faugus-statistics-symbolic", self.on_button_statistics_clicked, _("Open play statistics"), _("Statistics")
         )
         self.button_storage = create_button(
-            "faugus-storage-symbolic", self.on_button_storage_clicked, _("Inspect storage usage")
+            "faugus-storage-symbolic", self.on_button_storage_clicked, _("Inspect storage usage"), _("Storage")
         )
         self.button_session_center = create_button(
             "faugus-session-symbolic",
             self.on_button_session_center_clicked,
             _("Active sessions"),
+            _("Sessions"),
         )
         self.button_settings = create_button(
-            "faugus-settings-symbolic", self.on_button_settings_clicked, _("Open launcher settings")
+            "faugus-settings-symbolic", self.on_button_settings_clicked, _("Open launcher settings"), _("Settings")
         )
-        self.button_kill = create_button("faugus-kill-symbolic", self.on_button_kill_clicked, _("Kill all running games"))
+        self.button_kill = create_button(
+            "faugus-kill-symbolic", self.on_button_kill_clicked,
+            _("Stop all running games"), _("Stop all"),
+        )
         self.button_play = create_button(
-            "faugus-play-symbolic", self.on_button_play_clicked, _("Launch selected game")
+            "faugus-play-symbolic", self.on_button_play_clicked, _("Launch selected game"), _("Play")
         )
+        self.button_add.add_css_class("suggested-action")
+        self.button_play.add_css_class("suggested-action")
+        self.button_kill.add_css_class("destructive-action")
         for button, action in (
             (self.button_add, "add-game"),
             (self.button_import, "import-library"),
@@ -1811,6 +1860,39 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         view_box.append(manage_collections)
         view_popover.set_child(view_box)
         self.button_view.set_popover(view_popover)
+
+        self.button_more = Gtk.MenuButton(label=_("More"))
+        self.button_more.add_css_class("main-control")
+        self.button_more.set_size_request(92, 50)
+        self.button_more.set_tooltip_text(
+            _("More actions: edit, import, statistics, storage, sessions, settings, and stop all")
+        )
+        more_popover = Gtk.Popover()
+        more_popover.add_css_class("toolbar-menu")
+        more_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        more_box.set_margin_top(8)
+        more_box.set_margin_bottom(8)
+        more_box.set_margin_start(8)
+        more_box.set_margin_end(8)
+        more_heading = Gtk.Label(label=_("Launcher tools"), xalign=0)
+        more_heading.add_css_class("command-palette-heading")
+        more_box.append(more_heading)
+        for more_button in (
+            self.button_bulk_edit,
+            self.button_import,
+            self.button_statistics,
+            self.button_storage,
+            self.button_session_center,
+            self.button_settings,
+            self.button_kill,
+        ):
+            more_button.add_css_class("toolbar-menu-item")
+            more_button.set_hexpand(True)
+            more_button.set_halign(Gtk.Align.FILL)
+            more_button.set_size_request(220, 40)
+            more_box.append(more_button)
+        more_popover.set_child(more_box)
+        self.button_more.set_popover(more_popover)
 
         search_key_controller = Gtk.EventControllerKey()
         search_key_controller.connect("key-pressed", self.on_search_entry_key)
@@ -2132,18 +2214,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             bottom_bar.set_start_widget(self.scale_zoom)
 
             center_grid = Gtk.Grid()
-            center_grid.set_column_spacing(10)
+            center_grid.set_column_spacing(8)
             center_grid.attach(self.button_add, 0, 0, 1, 1)
-            center_grid.attach(self.button_bulk_edit, 1, 0, 1, 1)
-            center_grid.attach(self.button_import, 2, 0, 1, 1)
-            center_grid.attach(self.button_statistics, 3, 0, 1, 1)
-            center_grid.attach(self.button_storage, 4, 0, 1, 1)
-            center_grid.attach(self.button_session_center, 5, 0, 1, 1)
-            center_grid.attach(self.button_view, 6, 0, 1, 1)
-            center_grid.attach(self.button_settings, 7, 0, 1, 1)
-            center_grid.attach(self.entry_search, 8, 0, 1, 1)
-            center_grid.attach(self.button_kill, 9, 0, 1, 1)
-            center_grid.attach(self.button_play, 10, 0, 1, 1)
+            center_grid.attach(self.button_view, 1, 0, 1, 1)
+            center_grid.attach(self.button_more, 2, 0, 1, 1)
+            center_grid.attach(self.entry_search, 3, 0, 1, 1)
+            center_grid.attach(self.button_play, 4, 0, 1, 1)
             center_grid.set_valign(Gtk.Align.CENTER)
             center_grid.set_vexpand(False)
 
@@ -2169,23 +2245,17 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             grid_controls = Gtk.Grid()
             grid_controls.add_css_class("launcher-toolbar")
-            grid_controls.set_column_spacing(10)
+            grid_controls.set_column_spacing(8)
             grid_controls.set_margin_bottom(10)
             grid_controls.set_margin_start(10)
             grid_controls.set_margin_end(10)
             self.entry_search.set_hexpand(True)
 
             grid_controls.attach(self.button_add,   0, 0, 1, 1)
-            grid_controls.attach(self.button_bulk_edit, 1, 0, 1, 1)
-            grid_controls.attach(self.button_import,     2, 0, 1, 1)
-            grid_controls.attach(self.button_statistics, 3, 0, 1, 1)
-            grid_controls.attach(self.button_storage,     4, 0, 1, 1)
-            grid_controls.attach(self.button_session_center, 5, 0, 1, 1)
-            grid_controls.attach(self.button_view,       6, 0, 1, 1)
-            grid_controls.attach(self.button_settings,   7, 0, 1, 1)
-            grid_controls.attach(self.entry_search, 8, 0, 1, 1)
-            grid_controls.attach(self.button_kill,       9, 0, 1, 1)
-            grid_controls.attach(self.button_play,  10, 0, 1, 1)
+            grid_controls.attach(self.button_view,       1, 0, 1, 1)
+            grid_controls.attach(self.button_more,       2, 0, 1, 1)
+            grid_controls.attach(self.entry_search, 3, 0, 1, 1)
+            grid_controls.attach(self.button_play,  4, 0, 1, 1)
 
             self.box_bottom.append(self.auto_hide.wrap(grid_controls, "bottom"))
 
@@ -3577,21 +3647,29 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         header_section.append_item(header_item)
         root.append_section(None, header_section)
 
-        actions_section = Gio.Menu()
-        actions_section.append(play_label, "win.context-play")
-        actions_section.append(_("Edit"), "win.context-edit")
-        actions_section.append(_("Delete"), "win.context-delete")
-
-        if show_duplicate:
-            actions_section.append(_("Duplicate"), "win.context-duplicate")
-
+        # Keep the first level focused on actions people use every time.
+        # Less frequent maintenance and filesystem operations live in grouped
+        # submenus so the menu remains usable on short Wayland workspaces.
+        primary_section = Gio.Menu()
+        primary_section.append(play_label, "win.context-play")
+        primary_section.append(_("Edit"), "win.context-edit")
         favorite_label = _("Remove favorite") if game.favorite else _("Add favorite")
-        actions_section.append(favorite_label, "win.context-favorite")
+        primary_section.append(favorite_label, "win.context-favorite")
         queue_label = _("Remove from launch queue") if game.gameid in self.launch_queue else _("Add to launch queue")
-        actions_section.append(queue_label, "win.context-queue")
+        primary_section.append(queue_label, "win.context-queue")
         if self.launch_queue:
-            actions_section.append(_("Clear launch queue"), "win.context-queue-clear")
-        actions_section.append(_("Tags and notes"), "win.context-metadata")
+            primary_section.append(_("Clear launch queue"), "win.context-queue-clear")
+        root.append_section(None, primary_section)
+
+        organize_menu = Gio.Menu()
+        organize_menu.append(_("Tags and notes"), "win.context-metadata")
+        if show_duplicate:
+            organize_menu.append(_("Duplicate"), "win.context-duplicate")
+        organize_menu.append(hide_label, "win.context-hide")
+        organize_menu.append_submenu(_("Category"), category_menu)
+        root.append_submenu(_("Organize"), organize_menu)
+
+        tools_menu = Gio.Menu()
         performance_menu = Gio.Menu()
         for preset_name in PRESETS:
             label = f"✓ {preset_name}" if game.performance_preset == preset_name else preset_name
@@ -3600,9 +3678,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 "win.context-performance", GLib.Variant.new_string(preset_name)
             )
             performance_menu.append_item(item)
-        actions_section.append_submenu(_("Performance preset"), performance_menu)
-        actions_section.append(_("Launch diagnostics"), "win.context-diagnostics")
-        actions_section.append(_("Copy launch command"), "win.context-copy-command")
+        tools_menu.append_submenu(_("Performance preset"), performance_menu)
+        tools_menu.append(_("Launch diagnostics"), "win.context-diagnostics")
+        tools_menu.append(_("Copy launch command"), "win.context-copy-command")
         launch_targets = normalize_launch_targets(getattr(game, "launch_targets", []))
         if launch_targets and game.runner != "Steam":
             target_menu = Gio.Menu()
@@ -3612,32 +3690,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     "win.context-target", GLib.Variant.new_string(target["name"])
                 )
                 target_menu.append_item(item)
-            actions_section.append_submenu(_("Launch target"), target_menu)
-        actions_section.append(_("Export game definition"), "win.context-export-definition")
-        actions_section.append(_("Export game capsule"), "win.context-export-capsule")
-        if show_prefix_location:
-            actions_section.append(_("Create prefix snapshot"), "win.context-snapshot-prefix")
-        actions_section.append(hide_label, "win.context-hide")
-        actions_section.append_submenu(_("Category"), category_menu)
-
-        actions_section.append(_("Open game location"), "win.context-game-location")
-
-        if show_prefix_location:
-            actions_section.append(_("Open prefix location"), "win.context-prefix-location")
-            actions_section.append(_("Open prefix terminal"), "win.context-prefix-terminal")
-            actions_section.append(_("Check prefix health"), "win.context-prefix-health")
-
-        actions_section.append(_("Back up save files"), "win.context-save-backup")
-
+            tools_menu.append_submenu(_("Launch target"), target_menu)
         if supports_logs:
-            actions_section.append(_("Show logs"), "win.context-show-logs")
-
-        root.append_section(None, actions_section)
-
-        run_section = Gio.Menu()
-
-        if supports_logs:
-            run_section.append(_("Run file in the prefix"), "win.context-run")
+            tools_menu.append(_("Run file in the prefix"), "win.context-run")
 
             recent_files = load_json_file(RECENT_RUN_FILES, {}).get(game.gameid, [])
             recent_files = [f for f in recent_files if os.path.isfile(f)]
@@ -3654,13 +3709,33 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 recent_clear_section.append(_("Clear recent"), "win.context-clear-recent")
                 recent_menu.append_section(None, recent_clear_section)
 
-                run_section.append_submenu(_("Recent"), recent_menu)
+                tools_menu.append_submenu(_("Recent files"), recent_menu)
+            tools_menu.append(_("Show logs"), "win.context-show-logs")
+        root.append_submenu(_("Tools"), tools_menu)
 
-        if run_section.get_n_items() > 0:
-            root.append_section(None, run_section)
+        files_menu = Gio.Menu()
+        files_menu.append(_("Open game location"), "win.context-game-location")
+        if show_prefix_location:
+            files_menu.append(_("Open prefix location"), "win.context-prefix-location")
+            files_menu.append(_("Open prefix terminal"), "win.context-prefix-terminal")
+            files_menu.append(_("Check prefix health"), "win.context-prefix-health")
+        files_menu.append(_("Back up save files"), "win.context-save-backup")
+        root.append_submenu(_("Files & backups"), files_menu)
+
+        export_menu = Gio.Menu()
+        export_menu.append(_("Export game definition"), "win.context-export-definition")
+        export_menu.append(_("Export game capsule"), "win.context-export-capsule")
+        if show_prefix_location:
+            export_menu.append(_("Create prefix snapshot"), "win.context-snapshot-prefix")
+        root.append_submenu(_("Export & snapshots"), export_menu)
+
+        delete_section = Gio.Menu()
+        delete_section.append(_("Delete"), "win.context-delete")
+        root.append_section(None, delete_section)
 
         popover = Gtk.PopoverMenu.new_from_model(root)
         popover.set_has_arrow(False)
+        popover.add_css_class("game-context-menu")
         popover.add_child(header_box, "header")
         self.apply_popover_background_mode(popover, game)
 
