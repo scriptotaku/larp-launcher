@@ -402,12 +402,17 @@ def carrousel_move_coalesced(window, delta):
         window.carrousel_move(delta)
         return
 
-    window._carrousel_pending_delta = getattr(window, "_carrousel_pending_delta", 0) + delta
+    # Keep only the latest direction while a transition is in progress. A
+    # wheel burst should not repeatedly interrupt the animation or build an
+    # unbounded backlog of unwanted movements.
+    window._carrousel_pending_delta = 1 if delta > 0 else -1
 
     if getattr(window, "_carrousel_pending_timeout_id", None) is not None:
         return
 
     def flush():
+        if getattr(window, "_carrousel_anim_id", None) is not None:
+            return True
         window._carrousel_pending_timeout_id = None
         pending = window._carrousel_pending_delta
         window._carrousel_pending_delta = 0
@@ -415,7 +420,7 @@ def carrousel_move_coalesced(window, delta):
             window.carrousel_move(1 if pending > 0 else -1)
         return False
 
-    window._carrousel_pending_timeout_id = GLib.timeout_add(70, flush)
+    window._carrousel_pending_timeout_id = GLib.timeout_add(30, flush)
 
 
 def navigate_main_screen(window, focused, direction):
@@ -443,7 +448,7 @@ def navigate_main_screen(window, focused, direction):
             return True
 
         flowbox = getattr(window, "flowbox", None)
-        if isinstance(focused, Gtk.FlowBoxChild):
+        if isinstance(focused, Gtk.FlowBoxChild) and focused.get_parent() is flowbox:
             _focus_nearest_in_direction(focused, direction, focused.get_parent())
             return True
         if flowbox is not None and focused is flowbox:
@@ -456,7 +461,7 @@ def navigate_main_screen(window, focused, direction):
 
     if direction == Gtk.DirectionType.DOWN:
         flowbox = getattr(window, "flowbox", None)
-        if isinstance(focused, Gtk.FlowBoxChild):
+        if isinstance(focused, Gtk.FlowBoxChild) and focused.get_parent() is flowbox:
             if not _flowbox_has_row_below(focused.get_parent(), focused):
                 return focus_bottom_bar_by_column(window, focused)
             return False
@@ -469,7 +474,8 @@ def navigate_main_screen(window, focused, direction):
 
     if direction == Gtk.DirectionType.UP:
         flowbox = getattr(window, "flowbox", None)
-        if isinstance(focused, Gtk.FlowBoxChild) or (flowbox is not None and focused is flowbox):
+        if ((isinstance(focused, Gtk.FlowBoxChild) and focused.get_parent() is flowbox)
+                or (flowbox is not None and focused is flowbox)):
             reference_child = focused if isinstance(focused, Gtk.FlowBoxChild) else None
             if reference_child is None and flowbox is not None:
                 selected = flowbox.get_selected_children()

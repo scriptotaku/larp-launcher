@@ -1,6 +1,7 @@
 py.install_sources(
   '__init__.py',
   'base.py',
+  'classification.py',
   'bottles.py',
   'common.py',
   'desktop.py',

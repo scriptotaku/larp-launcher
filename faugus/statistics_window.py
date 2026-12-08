@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 
 import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 
 from faugus.statistics import SessionHistory, build_game_activity, build_statistics, export_statistics
-from faugus.play_goals import goal_summary
 from faugus.window_utils import add_close_button, utility_header
 
 
@@ -124,43 +124,12 @@ class GameActivityWindow(Gtk.Window):
         self.set_child(content)
 
 
-class StatisticsWindow(Gtk.Window):
-    def __init__(self, parent, games, history_path):
-        super().__init__(title="Statistics", transient_for=parent)
-        self.set_default_size(900, 700)
-        self.games = [dict(game) for game in games]
-        self.history = SessionHistory(history_path)
-        self.activity_window = None
-        self.clear_pending = False
-
-        header = Gtk.HeaderBar()
-        title = Gtk.Label(label="Statistics")
-        title.add_css_class("title")
-        header.set_title_widget(title)
-        add_close_button(self, header)
-
-        export_button = Gtk.Button(label="Export")
-        export_button.set_tooltip_text("Export a JSON snapshot of your local session history")
-        export_button.connect("clicked", self._export)
-        header.pack_start(export_button)
-        self.clear_button = Gtk.Button(label="Clear history")
-        self.clear_button.add_css_class("destructive-action")
-        self.clear_button.set_tooltip_text(
-            "Remove recorded sessions; lifetime game playtime is preserved"
-        )
-        self.clear_button.connect("clicked", self._confirm_clear)
-        header.pack_end(self.clear_button)
-        self.set_titlebar(header)
-
-        self.scrolled = Gtk.ScrolledWindow()
-        self.scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.set_child(self.scrolled)
-        self._reload()
+class StatisticsDashboard:
+    """Shared dashboard behavior for the shell and legacy standalone view."""
 
     def _reload(self):
         sessions = self.history.load()
         snapshot = build_statistics(sessions, self.games)
-        weekly_goal = goal_summary(snapshot.last_7_days_seconds)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
         content.set_margin_top(18)
         content.set_margin_bottom(24)
@@ -178,35 +147,30 @@ class StatisticsWindow(Gtk.Window):
         )
         notice.add_css_class("dim-label")
         content.append(notice)
+        self.message = Gtk.Label(xalign=0, wrap=True)
+        self.message.set_visible(False)
+        content.append(self.message)
 
-        cards = Gtk.Grid(column_spacing=10, row_spacing=10)
+        cards = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                            min_children_per_line=1, max_children_per_line=3,
+                            column_spacing=10, row_spacing=10)
+        cards.set_valign(Gtk.Align.START)
         card_data = (
             ("Lifetime playtime", format_duration(snapshot.lifetime_total_seconds)),
             ("Last 30 days", format_duration(snapshot.last_30_days_seconds)),
-            (
-                "Weekly goal",
-                f"{format_duration(weekly_goal['seconds'])} / "
-                f"{format_duration(weekly_goal['goal_seconds'])}"
-                if not weekly_goal["completed"]
-                else "Complete",
-            ),
             ("Recorded sessions", str(snapshot.session_count)),
-            ("Current streak", f"{snapshot.current_streak_days} days"),
             ("Average session", format_duration(snapshot.average_session_seconds)),
             ("Longest session", format_duration(snapshot.longest_session_seconds)),
             ("Active days", str(snapshot.active_days)),
+        ) if snapshot.session_count else (
+            ("Lifetime playtime", format_duration(snapshot.lifetime_total_seconds)),
             ("Never played", str(snapshot.never_played_count)),
         )
-        if snapshot.most_played_weekday:
-            card_data += (("Most active day", snapshot.most_played_weekday["label"]),)
-        if snapshot.most_played_hour:
-            card_data += (("Peak start hour", snapshot.most_played_hour["label"]),)
-        if snapshot.recent_trend:
-            direction = snapshot.recent_trend.get("direction", "steady")
-            change = snapshot.recent_trend.get("change_seconds", 0)
-            card_data += (("30-day trend", f"{direction.title()} · {format_duration(abs(change))}"),)
-        for index, (label, value) in enumerate(card_data):
-            cards.attach(self._card(label, value), index % 4, index // 4, 1, 1)
+        self.clear_button.set_sensitive(snapshot.session_count > 0)
+        for caption, value in card_data:
+            card = self._card(caption, value)
+            card.set_size_request(180, -1)
+            cards.append(card)
         content.append(cards)
 
         leader = snapshot.most_played_lifetime_game
@@ -238,24 +202,36 @@ class StatisticsWindow(Gtk.Window):
                 breakdown_list.append(row)
             content.append(breakdown_list)
 
-        content.append(self._section_title("Last 30 days"))
-        daily_items = list(snapshot.daily_seconds.items())
-        daily_labels = [
-            datetime.fromisoformat(day).strftime("%d") if index % 5 == 0 else ""
-            for index, (day, _value) in enumerate(daily_items)
-        ]
-        content.append(BarChart([value for _day, value in daily_items], daily_labels))
+        if snapshot.session_count:
+            content.append(self._section_title("Last 30 days"))
+            daily_items = list(snapshot.daily_seconds.items())
+            daily_labels = [
+                datetime.fromisoformat(day).strftime("%d") if index % 5 == 0 else ""
+                for index, (day, _value) in enumerate(daily_items)
+            ]
+            content.append(BarChart([value for _day, value in daily_items], daily_labels))
 
-        content.append(self._section_title("Playtime by weekday"))
-        content.append(BarChart(
-            snapshot.weekday_seconds,
-            ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
-            height=160,
-        ))
+            content.append(self._section_title("Playtime by weekday"))
+            content.append(BarChart(
+                snapshot.weekday_seconds,
+                ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+                height=160,
+            ))
 
-        content.append(self._section_title("Playtime by start hour"))
-        hour_labels = [f"{hour:02d}" if hour % 3 == 0 else "" for hour in range(24)]
-        content.append(BarChart(snapshot.hourly_seconds, hour_labels, height=160))
+            content.append(self._section_title("Playtime by start hour"))
+            hour_labels = [f"{hour:02d}" if hour % 3 == 0 else "" for hour in range(24)]
+            content.append(BarChart(snapshot.hourly_seconds, hour_labels, height=160))
+
+        else:
+            empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            empty.add_css_class("utility-empty")
+            empty.append(Gtk.Label(label="Your activity starts with your next session", xalign=0, css_classes=["title-3"]))
+            empty.append(Gtk.Label(label="Play a game through Larp to build your local activity charts. Imported lifetime playtime stays available above.", xalign=0, wrap=True, css_classes=["preferences-description"]))
+            if hasattr(self, "owner"):
+                browse = Gtk.Button(label="Browse library", halign=Gtk.Align.START)
+                browse.connect("clicked", lambda *_: self.owner.apply_quick_filter("all", ""))
+                empty.append(browse)
+            content.append(empty)
 
         content.append(self._section_title("Games"))
         game_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
@@ -295,8 +271,6 @@ class StatisticsWindow(Gtk.Window):
             game_list.append(row)
         content.append(game_list)
 
-        self.message = Gtk.Label(xalign=0)
-        content.append(self.message)
         self.scrolled.set_child(content)
 
     def _open_activity(self, _button, game_id):
@@ -338,7 +312,7 @@ class StatisticsWindow(Gtk.Window):
     def _export(self, _button):
         chooser = Gtk.FileChooserNative(
             title="Export statistics snapshot",
-            transient_for=self,
+            transient_for=self if isinstance(self, Gtk.Window) else self.get_root(),
             action=Gtk.FileChooserAction.SAVE,
             accept_label="Export",
             cancel_label="Cancel",
@@ -354,8 +328,10 @@ class StatisticsWindow(Gtk.Window):
                         games=self.games,
                     )
                     self.message.set_text("Statistics snapshot exported.")
+                    self.message.set_visible(True)
                 except OSError as error:
                     self.message.set_text(f"Export failed: {error}")
+                    self.message.set_visible(True)
             dialog.destroy()
 
         chooser.connect("response", response)
@@ -368,6 +344,7 @@ class StatisticsWindow(Gtk.Window):
         if not self.clear_pending:
             self.clear_pending = True
             self.clear_button.set_label("Confirm clear")
+            self.message.set_visible(True)
             self.message.set_text(
                 "Click Confirm clear again to remove recorded sessions. "
                 "Lifetime playtime is preserved."
@@ -377,12 +354,116 @@ class StatisticsWindow(Gtk.Window):
                 if self.clear_pending:
                     self.clear_pending = False
                     self.clear_button.set_label("Clear history")
+                    self.message.set_visible(False)
                 return GLib.SOURCE_REMOVE
 
             GLib.timeout_add_seconds(5, reset_confirmation)
             return
 
         self.clear_pending = False
-        self.history.clear()
+        try:
+            self.history.clear()
+        except OSError as error:
+            self.message.set_text(f"Could not clear history: {error}")
+            self.message.set_visible(True)
+            self.clear_button.set_label("Clear history")
+            return
         self.clear_button.set_label("Clear history")
         self._reload()
+
+
+class StatisticsWindow(StatisticsDashboard, Gtk.Window):
+    def __init__(self, parent, games, history_path):
+        super().__init__(title="Statistics", transient_for=parent)
+        self.set_default_size(900, 700)
+        self.games = [dict(game, title=parent.catalog.title(SimpleNamespace(**game)) if hasattr(parent, "catalog") else game.get("title", "")) for game in games]
+        self.history = SessionHistory(history_path)
+        self.activity_window = None
+        self.clear_pending = False
+
+        header = utility_header(self, "Statistics")
+
+        export_button = Gtk.Button(label="Export")
+        export_button.set_tooltip_text("Export a JSON snapshot of your local session history")
+        export_button.connect("clicked", self._export)
+        header.pack_start(export_button)
+        self.clear_button = Gtk.Button(label="Clear history")
+        self.clear_button.add_css_class("destructive-action")
+        self.clear_button.set_tooltip_text(
+            "Remove recorded sessions; lifetime game playtime is preserved"
+        )
+        self.clear_button.connect("clicked", self._confirm_clear)
+        header.pack_end(self.clear_button)
+        self.set_titlebar(header)
+
+        self.scrolled = Gtk.ScrolledWindow()
+        self.scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.set_child(self.scrolled)
+        self._reload()
+
+
+
+class StatisticsPage(StatisticsDashboard, Gtk.Box):
+    """Activity dashboard and game history inside the main application shell."""
+
+    def __init__(self, parent, games, history_path):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.owner = parent
+        self.games = [dict(game, title=parent.catalog.title(SimpleNamespace(**game)) if hasattr(parent, "catalog") else game.get("title", "")) for game in games]
+        self.history = SessionHistory(history_path)
+        self.clear_pending = False
+        self.add_css_class("statistics-page")
+        self.stack = Gtk.Stack(vexpand=True)
+        self.append(self.stack)
+        overview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
+        self.stack.add_named(overview, "overview")
+        heading = Gtk.Box(spacing=12)
+        heading.add_css_class("statistics-heading")
+        identity = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
+        identity.append(Gtk.Label(label="Statistics", xalign=0, css_classes=["brand-title"]))
+        identity.append(Gtk.Label(label="Your playtime and locally recorded activity.", xalign=0, wrap=True, css_classes=["brand-subtitle"]))
+        heading.append(identity)
+        export_button = Gtk.Button(label="Export")
+        export_button.set_valign(Gtk.Align.START)
+        export_button.set_tooltip_text("Export a JSON snapshot of your local session history")
+        export_button.connect("clicked", self._export)
+        heading.append(export_button)
+        self.clear_button = Gtk.Button(label="Clear history")
+        self.clear_button.set_valign(Gtk.Align.START)
+        self.clear_button.set_tooltip_text("Remove recorded sessions; lifetime game playtime is preserved")
+        self.clear_button.connect("clicked", self._confirm_clear)
+        heading.append(self.clear_button)
+        overview.append(heading)
+        self.scrolled = Gtk.ScrolledWindow(vexpand=True)
+        self.scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        overview.append(self.scrolled)
+        self._reload()
+
+    def _open_activity(self, _button, game_id):
+        detail = build_game_activity(self.history.load(), game_id)
+        previous = self.stack.get_child_by_name("activity")
+        if previous:
+            self.stack.remove(previous)
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        content.add_css_class("statistics-activity")
+        scroll.set_child(content)
+        back = Gtk.Button(label="Back to statistics", halign=Gtk.Align.START)
+        back.connect("clicked", lambda *_: self.stack.set_visible_child_name("overview"))
+        content.append(back)
+        title = next((game.get("title") for game in self.games if str(game.get("gameid", "")) == game_id), None) or detail.get("title") or game_id or "Game activity"
+        content.append(Gtk.Label(label=f"{title} activity", xalign=0, wrap=True, css_classes=["brand-title"]))
+        count = detail.get("session_count", 0)
+        content.append(Gtk.Label(label=f"{count} {'session' if count == 1 else 'sessions'} · {format_duration(detail.get('total_seconds', 0))} total · {format_duration(detail.get('longest_session_seconds', 0))} longest", xalign=0, wrap=True, css_classes=["brand-subtitle"]))
+        first, last = detail.get("first_started_at"), detail.get("last_ended_at")
+        if first and last:
+            content.append(Gtk.Label(label=f"First session {datetime.fromisoformat(first).strftime('%Y-%m-%d %H:%M')} · Last session {datetime.fromisoformat(last).strftime('%Y-%m-%d %H:%M')}", xalign=0, wrap=True, css_classes=["brand-subtitle"]))
+        sessions = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        sessions.add_css_class("boxed-list")
+        for item in detail.get("sessions", []):
+            started = datetime.fromisoformat(item["started_at"])
+            row = Gtk.Label(label=f"{started.strftime('%Y-%m-%d %H:%M')} · {format_duration(item.get('duration_seconds', 0))} · {item.get('runner') or 'Unknown'}", xalign=0, margin_top=10, margin_bottom=10, margin_start=12, margin_end=12)
+            sessions.append(row)
+        content.append(sessions)
+        self.stack.add_named(scroll, "activity")
+        self.stack.set_visible_child_name("activity")

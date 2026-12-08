@@ -23,8 +23,9 @@ from gi.repository import Gtk, GLib
 from faugus.language_config import *
 from faugus.core import github_api_headers
 from faugus.runner_health import runner_sort_key, summarize_runners
-from faugus.utils import widget_children, hide_dialog_action_area, run_in_background, idle_add_while_open, IdComboBox, apply_titlebar_preference, get_effective_accent_rgb
+from faugus.utils import widget_children, hide_dialog_action_area, run_in_background, idle_add_while_open, IdComboBox, apply_titlebar_preference, get_effective_accent_rgb, show_message_dialog
 from faugus.ui_design import apply_control_help
+from faugus.window_utils import utility_header
 
 GLib.set_prgname("io.github.faugus.faugus-launcher")
 
@@ -73,22 +74,15 @@ class _DownloadCancelled(Exception):
     pass
 
 
-class ProtonDownloader(Gtk.Dialog):
-    def __init__(self):
-        super().__init__(title=_("Proton Manager"))
-        apply_titlebar_preference(self)
-        hide_dialog_action_area(self)
-        self.set_default_size(760, 560)
-        self.set_resizable(True)
-        self.set_modal(True)
-
+class ProtonManagerContent:
+    def build_content(self):
         self.closed_event = threading.Event()
         self.fetched_variants = set()
         self.fetching_variants = set()
 
         self.content_area = self.get_content_area()
-        self.content_area.set_halign(Gtk.Align.CENTER)
-        self.content_area.set_valign(Gtk.Align.CENTER)
+        self.content_area.set_halign(Gtk.Align.FILL)
+        self.content_area.set_valign(Gtk.Align.FILL)
         self.content_area.set_vexpand(True)
         self.content_area.set_hexpand(True)
 
@@ -108,12 +102,11 @@ class ProtonDownloader(Gtk.Dialog):
 
         content_scroll = Gtk.ScrolledWindow()
         content_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        content_scroll.set_size_request(-1, 500)
+        content_scroll.set_size_request(-1, 260)
         content_scroll.set_vexpand(True)
         content_scroll.set_child(self.view_stack)
 
         box_tabs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        inventory = self.get_runner_inventory()
         inventory_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         inventory_card.add_css_class("launcher-card")
         inventory_card.set_margin_top(10)
@@ -121,29 +114,26 @@ class ProtonDownloader(Gtk.Dialog):
         inventory_card.set_margin_end(10)
         inventory_title = Gtk.Label(label=_("Runner readiness"), xalign=0)
         inventory_title.add_css_class("launcher-eyebrow")
-        inventory_detail = Gtk.Label(label=inventory.detail, xalign=0)
-        inventory_detail.add_css_class("launcher-caption")
-        inventory_detail.set_wrap(True)
+        self.inventory_detail = Gtk.Label(xalign=0, wrap=True)
+        self.inventory_detail.add_css_class("launcher-caption")
+        self.inventory_recommendation = Gtk.Label(xalign=0, wrap=True)
+        self.inventory_recommendation.add_css_class("launcher-badge")
         inventory_card.append(inventory_title)
-        inventory_card.append(inventory_detail)
-        if inventory.recommendation:
-            recommendation = Gtk.Label(
-                label=_("Suggested: %s") % inventory.recommendation,
-                xalign=0,
-            )
-            recommendation.add_css_class("launcher-badge")
-            recommendation.add_css_class("success" if inventory.ready else "warning")
-            inventory_card.append(recommendation)
+        inventory_card.append(self.inventory_detail)
+        inventory_card.append(self.inventory_recommendation)
+        self.refresh_inventory()
+        inventory_card.add_css_class("runner-inventory")
+        box_tabs.set_vexpand(True)
         box_tabs.append(inventory_card)
         box_tabs.append(self.tab_switcher)
         box_tabs.append(content_scroll)
 
-        frame = Gtk.Frame()
+        frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
         frame.set_margin_top(10)
-        frame.set_margin_start(10)
-        frame.set_margin_end(10)
+        frame.set_margin_start(18 if isinstance(self, RunnerPage) else 10)
+        frame.set_margin_end(18 if isinstance(self, RunnerPage) else 10)
         frame.set_margin_bottom(10)
-        frame.set_child(box_tabs)
+        frame.append(box_tabs)
 
         self.content_area.append(frame)
 
@@ -191,6 +181,16 @@ class ProtonDownloader(Gtk.Dialog):
             default_runner=default_runner,
             requested_runner=requested_runner,
         )
+
+    def refresh_inventory(self):
+        inventory = self.get_runner_inventory()
+        self.inventory_detail.set_text(inventory.detail)
+        self.inventory_recommendation.set_visible(bool(inventory.recommendation))
+        self.inventory_recommendation.set_text(
+            _("Suggested: %s") % inventory.recommendation if inventory.recommendation else "")
+        self.inventory_recommendation.remove_css_class("success")
+        self.inventory_recommendation.remove_css_class("warning")
+        self.inventory_recommendation.add_css_class("success" if inventory.ready else "warning")
 
     def build_status_row(self, key):
         spinner = Gtk.Spinner()
@@ -385,14 +385,25 @@ class ProtonDownloader(Gtk.Dialog):
         button.set_size_request(120, -1)
         grid.attach(button, 1, row_index, 1, 1)
 
+    def confirm_runner_removal(self, path, callback):
+        parent = self if isinstance(self, Gtk.Window) else self.get_root()
+        show_message_dialog(
+            _("Remove runner?"), _("Games using %s may need another runner.") % path.name,
+            parent=parent, confirm_label=_("Remove"), cancel_label=_("Cancel"),
+            callback=lambda confirmed: callback() if confirmed else None,
+        )
+
     def on_installed_remove_clicked(self, button, grid, path):
-        try:
-            shutil.rmtree(path)
-        except OSError as e:
-            print(f"Error removing {path}: {e}")
-            return
-        _column, row, _width, _height = grid.query_child(button)
-        grid.remove_row(row)
+        def remove():
+            try:
+                shutil.rmtree(path)
+            except OSError as error:
+                self.show_error(self.tab_switcher.get_active_id(), error, _("Could not remove runner"), "remove")
+                return
+            _column, row, _width, _height = grid.query_child(button)
+            grid.remove_row(row)
+            self.refresh_inventory()
+        self.confirm_runner_removal(path, remove)
 
     def add_release_to_grid(self, release, grid, variant, is_installed):
         tag_name = release["tag_name"]
@@ -438,8 +449,15 @@ class ProtonDownloader(Gtk.Dialog):
 
         proton_dir = COMPATIBILITY_DIR / CONFIGS[kind]["dir"]
         if proton_dir.exists():
-            shutil.rmtree(proton_dir, ignore_errors=True)
-            self.set_button_label(button, _("Download"))
+            def remove():
+                try:
+                    shutil.rmtree(proton_dir)
+                except OSError as error:
+                    self.show_error(kind, error, _("Could not remove runner"), "remove")
+                else:
+                    self.set_button_label(button, _("Download"))
+                    self.refresh_inventory()
+            self.confirm_runner_removal(proton_dir, remove)
             return
 
         closed_event = self.closed_event
@@ -454,6 +472,7 @@ class ProtonDownloader(Gtk.Dialog):
             self.clear_button_progress(button)
             button.download_cancel_event = None
             self.set_button_label(button, new_label)
+            self.refresh_inventory()
 
         def worker():
             last_pct = [-1]
@@ -571,6 +590,11 @@ class ProtonDownloader(Gtk.Dialog):
             self.clear_button_progress(button)
             button.download_cancel_event = None
             self.set_button_label(button, new_label)
+            self.refresh_inventory()
+
+        key = next((name for name, value in VARIANTS.items() if value is variant), None)
+        if key is None:
+            key = self.tab_switcher.get_active_id()
 
         def worker():
             try:
@@ -603,8 +627,8 @@ class ProtonDownloader(Gtk.Dialog):
                     shutil.rmtree(version_path, ignore_errors=True)
                 idle_add_while_open(closed_event, finish, _("Download"))
 
-            except Exception as e:
-                print(f"Error during download/extraction: {e}")
+            except Exception as error:
+                idle_add_while_open(closed_event, self.show_error, key, error, _("Download failed"), "download")
                 idle_add_while_open(closed_event, finish, _("Download"))
 
         run_in_background(worker)
@@ -613,8 +637,47 @@ class ProtonDownloader(Gtk.Dialog):
         tag_name = release["tag_name"]
         version_path = self.get_installed_path(tag_name, variant)
         if version_path.exists():
-            try:
-                shutil.rmtree(version_path)
-                self.set_button_label(widget, _("Download"))
-            except Exception:
-                pass
+            def remove():
+                try:
+                    shutil.rmtree(version_path)
+                except OSError as error:
+                    self.show_error(self.tab_switcher.get_active_id(), error, _("Could not remove runner"), "remove")
+                else:
+                    self.set_button_label(widget, _("Download"))
+                    self.refresh_inventory()
+            self.confirm_runner_removal(version_path, remove)
+
+
+class ProtonDownloader(ProtonManagerContent, Gtk.Dialog):
+    """Standalone entry point retained for existing integrations."""
+    def __init__(self):
+        super().__init__(title=_("Proton Manager"))
+        apply_titlebar_preference(self)
+        hide_dialog_action_area(self)
+        utility_header(self, _("Runner manager"))
+        self.set_default_size(760, 660)
+        self.set_resizable(True)
+        self.set_modal(True)
+        self.build_content()
+
+
+class RunnerPage(ProtonManagerContent, Gtk.Box):
+    """Runner inventory and releases within the launcher shell."""
+    def __init__(self, owner):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.owner = owner
+        self.add_css_class("runner-page")
+        heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        heading.add_css_class("runner-page-heading")
+        back = Gtk.Button(label=_("Back to settings"), halign=Gtk.Align.START)
+        back.connect("clicked", lambda *_: self.owner.return_from_runners())
+        heading.append(back)
+        heading.append(Gtk.Label(label=_("Runner manager"), xalign=0, css_classes=["brand-title"]))
+        heading.append(Gtk.Label(label=_("Manage compatibility runners for Windows games."), xalign=0, wrap=True, css_classes=["brand-subtitle"]))
+        self.append(heading)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.append(self.content)
+        self.build_content()
+
+    def get_content_area(self):
+        return self.content

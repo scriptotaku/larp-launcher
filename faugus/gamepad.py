@@ -457,6 +457,8 @@ def _find_parent_scrolled_window(widget):
 
 
 def _find_any_scrolled_window(widget):
+    if not widget.get_mapped():
+        return None
     if isinstance(widget, Gtk.ScrolledWindow):
         return widget
     child = widget.get_first_child()
@@ -500,10 +502,19 @@ def _on_button_release(self, event):
         _set_held_direction(self, None)
 
 
+def _active_game_editor(win):
+    """Return the integrated editor only while it is the visible workspace."""
+    stack = getattr(win, "workspace_stack", None)
+    if stack is None or stack.get_visible_child_name() != "game-editor":
+        return None
+    return stack.get_visible_child()
+
+
 def _handle_button_down(self, button, win):
     is_dialog_active = isinstance(win, Gtk.Dialog)
     role = BUTTON_ROLES.get(button)
     active_combo = self.gamepad_active_combo
+    editor = None if is_dialog_active else _active_game_editor(win)
 
     if role == "confirm":
         if active_combo:
@@ -530,6 +541,8 @@ def _handle_button_down(self, button, win):
             win.close()
         elif self.power_menu_visible():
             self.hide_power_menu()
+        elif editor is not None:
+            editor.button_cancel.emit("clicked")
 
     elif active_combo:
         return
@@ -540,6 +553,12 @@ def _handle_button_down(self, button, win):
     elif not is_dialog_active and self.power_menu_visible():
         if role == "start":
             self.hide_power_menu()
+
+    elif editor is not None:
+        if role in ("square", "triangle"):
+            _handle_treeview_action(role, win.get_focus())
+        elif role in ("lb", "rb"):
+            _switch_stack_tab(editor, -1 if role == "lb" else 1)
 
     elif not is_dialog_active:
         if role == "square":
@@ -917,25 +936,27 @@ def activate_focused_widget(self):
 
     if isinstance(focused, (Gtk.Entry, Gtk.Text)):
         parent = focused.get_root()
+        editor = _active_game_editor(parent)
+        owner = editor if editor is not None and focused.is_ancestor(editor) else parent
         fetch_suggestions = None
         on_suggestion_selected = None
-        entry_title = getattr(parent, "entry_title", None)
+        entry_title = getattr(owner, "entry_title", None)
         is_title_suggestion_field = (
             entry_title is not None
             and (focused is entry_title or focused.is_ancestor(entry_title))
-            and getattr(parent, "steamgriddb_enabled", False)
+            and getattr(owner, "steamgriddb_enabled", False)
         )
         if is_title_suggestion_field:
-            fetch_suggestions = parent.fetch_title_suggestions_for_keyboard
-            on_suggestion_selected = parent.on_keyboard_suggestion_selected
-            parent._virtual_keyboard_active_for_title = True
-            popover = getattr(parent, "popover_suggestion", None)
+            fetch_suggestions = owner.fetch_title_suggestions_for_keyboard
+            on_suggestion_selected = owner.on_keyboard_suggestion_selected
+            owner._virtual_keyboard_active_for_title = True
+            popover = getattr(owner, "popover_suggestion", None)
             if popover is not None:
                 popover.popdown()
 
         def on_keyboard_closed():
             if is_title_suggestion_field:
-                parent._virtual_keyboard_active_for_title = False
+                owner._virtual_keyboard_active_for_title = False
             parent.present()
 
         dialog = VirtualKeyboard(
@@ -972,6 +993,12 @@ def activate_focused_widget(self):
     elif isinstance(focused, Gtk.CheckButton):
         focused.set_active(not focused.get_active())
 
+    elif isinstance(focused, Gtk.Switch):
+        focused.set_active(not focused.get_active())
+
+    elif isinstance(focused, Gtk.Expander):
+        focused.set_expanded(not focused.get_expanded())
+
     elif isinstance(focused, Gtk.ListBoxRow):
         focused.emit("activate")
 
@@ -986,10 +1013,11 @@ def activate_focused_widget(self):
             else:
                 self.button_play.emit("clicked")
 
-    elif (getattr(active_window, "interface_mode", None) in ("Covers", "Carrousel")
-          and getattr(active_window, "steamgriddb_enabled", False)
-          and focused is getattr(active_window, "banner_preview1", None)):
-        show_steamgriddb_picker(active_window, "banner")
+    elif (editor := _active_game_editor(active_window) or active_window) and (
+          getattr(editor, "interface_mode", None) in ("Covers", "Carrousel")
+          and getattr(editor, "steamgriddb_enabled", False)
+          and focused is getattr(editor, "banner_preview1", None)):
+        show_steamgriddb_picker(editor, "banner")
 
     elif type(focused).__name__ == "GtkColorSwatch":
         chooser = focused.get_ancestor(Gtk.ColorChooser)

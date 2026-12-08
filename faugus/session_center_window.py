@@ -13,6 +13,7 @@ from gi.repository import GLib, Gtk
 from faugus.session_center import ActiveSession, build_active_sessions, format_elapsed
 from faugus.utils import load_json_file
 from faugus.window_utils import utility_header
+from faugus.game_catalog import format_game_title
 
 
 class SessionCenterWindow(Gtk.Window):
@@ -37,7 +38,7 @@ class SessionCenterWindow(Gtk.Window):
 
         refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh.set_tooltip_text("Refresh active sessions")
-        refresh.set_accessible_name("Refresh active sessions")
+        refresh.update_property([Gtk.AccessibleProperty.LABEL], ["Refresh active sessions"])
         refresh.connect("clicked", lambda *_: self.refresh())
         header.pack_start(refresh)
 
@@ -119,7 +120,7 @@ class SessionCenterWindow(Gtk.Window):
         row.set_margin_bottom(3)
         row.set_margin_start(3)
         row.set_margin_end(3)
-        title = Gtk.Label(label=session.title, xalign=0)
+        title = Gtk.Label(label=format_game_title(session.title), xalign=0)
         title.add_css_class("heading")
         title.set_margin_top(8)
         title.set_margin_start(10)

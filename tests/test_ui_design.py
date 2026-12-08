@@ -6,9 +6,11 @@ from faugus.ui_design import (
     TOKENS,
     apply_control_help,
     build_theme_css,
+    build_light_workspace_css,
     get_control_help,
     normalize_action_id,
     tooltip_for,
+    workspace_prefers_light,
 )
 
 
@@ -27,7 +29,7 @@ class _Widget:
 class UiDesignTests(unittest.TestCase):
     def test_design_tokens_expose_a_consistent_spacing_scale(self):
         self.assertEqual(TOKENS.spacing, (4, 8, 12, 16, 20, 24, 32))
-        self.assertEqual(TOKENS.color("accent"), "#e0a24b")
+        self.assertEqual(TOKENS.color("accent"), "#9191f7")
         with self.assertRaises(KeyError):
             TOKENS.color("not-a-color")
 
@@ -61,6 +63,16 @@ class UiDesignTests(unittest.TestCase):
         self.assertIn(".launcher-card:hover", css)
         self.assertIn(TOKENS.accent, css)
         self.assertIn("min-height: 40px", css)
+
+    def test_workspace_theme_follows_the_active_engine(self):
+        self.assertTrue(workspace_prefers_light("adwaita", "light", True, True))
+        self.assertFalse(workspace_prefers_light("adwaita", "dark", False, False))
+        self.assertTrue(workspace_prefers_light("adwaita", "system", False, True))
+        self.assertFalse(workspace_prefers_light("adwaita", "system", True, False))
+        self.assertTrue(workspace_prefers_light("system", "dark", True, False))
+        self.assertFalse(workspace_prefers_light("system", "light", False, None))
+        self.assertFalse(workspace_prefers_light("custom", "light", False, False))
+        self.assertIn("window.main-window .content-shell", build_light_workspace_css())
 
     def test_default_views_have_unique_actions_and_explanations(self):
         actions = [view.action for view in DEFAULT_VIEWS]

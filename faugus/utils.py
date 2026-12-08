@@ -1136,6 +1136,8 @@ def unique_gameid(base, existing_ids):
 
 
 def new_file_chooser(parent, title, action, accept_label=None, cancel_label=None):
+    if isinstance(parent, Gtk.Widget) and not isinstance(parent, Gtk.Window):
+        parent = parent.get_root()
     config = load_json_file(CONFIG_FILE_DIR, default={})
     gamepad_navigation = config.get('gamepad-navigation', 'False') == 'True'
 
@@ -1466,20 +1468,24 @@ def is_valid_image(file_path):
 
 
 def show_message_dialog(text1, text2="", parent=None, confirm_label=None, cancel_label=None, callback=None, modal=True):
+    if isinstance(parent, Gtk.Widget) and not isinstance(parent, Gtk.Window):
+        parent = parent.get_root()
     dialog = Gtk.Dialog(title=PRODUCT_NAME, transient_for=parent)
-    apply_titlebar_preference(dialog)
+    from faugus.window_utils import utility_header
+    utility_header(dialog, PRODUCT_NAME)
     hide_dialog_action_area(dialog)
     dialog.set_modal(modal)
-    dialog.set_resizable(False)
+    dialog.set_resizable(True)
+    dialog.set_default_size(500, -1)
     play_system_bell()
 
     content_area = dialog.get_content_area()
-    content_area.set_halign(Gtk.Align.CENTER)
-    content_area.set_valign(Gtk.Align.CENTER)
+    content_area.set_halign(Gtk.Align.FILL)
+    content_area.set_valign(Gtk.Align.FILL)
     content_area.set_vexpand(True)
     content_area.set_hexpand(True)
 
-    frame = Gtk.Frame()
+    frame = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     frame.set_margin_start(10)
     frame.set_margin_end(10)
     frame.set_margin_top(10)
@@ -1492,16 +1498,26 @@ def show_message_dialog(text1, text2="", parent=None, confirm_label=None, cancel
     box_top.set_margin_bottom(20)
 
     label1 = Gtk.Label(label=text1)
-    label1.set_halign(Gtk.Align.CENTER)
+    label1.set_halign(Gtk.Align.START)
+    label1.set_xalign(0)
+    label1.set_wrap(True)
+    label1.set_max_width_chars(44)
+    label1.add_css_class("title-2")
     box_top.append(label1)
 
     if text2:
         label2 = Gtk.Label(label=text2)
-        label2.set_halign(Gtk.Align.CENTER)
+        label2.set_halign(Gtk.Align.START)
+        label2.set_xalign(0)
+        label2.set_wrap(True)
+        label2.set_max_width_chars(54)
+        label2.set_selectable(True)
+        label2.add_css_class("preferences-description")
         box_top.append(label2)
 
     box_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    box_bottom.set_homogeneous(True)
+    box_bottom.set_halign(Gtk.Align.END)
+    box_bottom.add_css_class("dialog-footer")
     box_bottom.set_margin_start(10)
     box_bottom.set_margin_end(10)
     box_bottom.set_margin_bottom(10)
@@ -1517,7 +1533,8 @@ def show_message_dialog(text1, text2="", parent=None, confirm_label=None, cancel
     button_confirm.connect("clicked", lambda w: dialog.response(Gtk.ResponseType.OK))
     box_bottom.append(button_confirm)
 
-    frame.set_child(box_top)
+    button_confirm.add_css_class("suggested-action")
+    frame.append(box_top)
 
     content_area.append(frame)
     content_area.append(box_bottom)
@@ -1875,7 +1892,7 @@ GAME_FIELDS = [
     "steamgriddb_id", "pre_launch", "post_launch",
     "steam_user", "disable_umu", "runtime", "last_played", "discord_rpc",
     "wayland", "wow64", "gpu",
-    "source", "source_id", "source_fingerprint", "launch_uri", "imported_at",
+    "source", "source_id", "source_fingerprint", "launch_uri", "imported_at", "install_directory",
     "favorite", "tags", "notes", "rating", "performance_preset", "launch_profile", "save_paths", "launch_targets",
 ]
 
@@ -1986,6 +2003,9 @@ class LaunchArgumentsEditor:
         self.widget.set_margin_top(10)
         self.widget.set_margin_bottom(10)
         self.widget.set_vexpand(True)
+        help_text = Gtk.Label(label=_("Add arguments or select a preset. Double-click to edit; drag to reorder."), xalign=0, wrap=True)
+        help_text.add_css_class("preferences-description")
+        self.widget.append(help_text)
         self.widget.append(box_args)
         self.widget.append(box_presets)
 
@@ -1993,7 +2013,7 @@ class LaunchArgumentsEditor:
         tree = Gtk.TreeView(model=store)
         tree.add_css_class("selected-list")
         tree.set_hexpand(True)
-        tree.set_vexpand(True)
+        tree.set_vexpand(False)
         renderer = Gtk.CellRendererText()
         renderer.set_property("editable", False)
         renderer.set_property("ellipsize", Pango.EllipsizeMode.END)
@@ -2041,24 +2061,82 @@ class LaunchArgumentsEditor:
 
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroll.set_min_content_height(150)
+        scroll.set_min_content_height(90)
+        scroll.set_max_content_height(140)
+        scroll.set_propagate_natural_height(True)
         scroll.set_child(tree)
 
-        label_header = Gtk.Label(label=header)
-        label_header.set_halign(Gtk.Align.START)
+        label_header = Gtk.Label(label=header, xalign=0, hexpand=True)
+        heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        heading.append(label_header)
+        add_button = Gtk.Button(label=_("Add"))
+        add_button.set_tooltip_text(_("Add a new entry"))
+        remove_button = Gtk.Button(label=_("Remove"), sensitive=False)
+        remove_button.set_tooltip_text(_("Remove the selected entry"))
+
+        def selected_value():
+            model, selected = tree.get_selection().get_selected()
+            return bool(selected is not None and model[selected][0].strip())
+
+        def update_actions(*_args):
+            remove_button.set_sensitive(selected_value())
+            if store is self.store_presets:
+                use_button.set_sensitive(selected_value())
+
+        def add_entry(_button):
+            commit_edit()
+            if not len(store) or store[-1][0].strip():
+                store.append([""])
+            tree.grab_focus()
+            on_row_activated(tree, Gtk.TreePath.new_from_indices([len(store) - 1]), column)
+
+        def remove_entry(_button):
+            commit_edit()
+            model, selected = tree.get_selection().get_selected()
+            if selected is not None and model[selected][0].strip():
+                model.remove(selected)
+            if not len(store) or store[-1][0].strip():
+                store.append([""])
+
+        if store is self.store_presets:
+            use_button = Gtk.Button(label=_("Use preset"), sensitive=False)
+            use_button.set_tooltip_text(_("Add the selected preset to launch arguments"))
+            use_button.connect("clicked", lambda *_: self.copy_selected_preset())
+            heading.append(use_button)
+        add_button.connect("clicked", add_entry)
+        remove_button.connect("clicked", remove_entry)
+        tree.get_selection().connect("changed", update_actions)
+        heading.append(add_button)
+        heading.append(remove_button)
+
+        list_area = Gtk.Overlay()
+        list_area.set_child(scroll)
+        empty_text = _("No saved presets yet") if store is self.store_presets else _("No launch arguments yet")
+        empty_label = Gtk.Label(label=empty_text, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        empty_label.add_css_class("dim-label")
+        empty_label.set_can_target(False)
+        list_area.add_overlay(empty_label)
+
+        def update_empty_state(*_args):
+            empty_label.set_visible(not any(row[0].strip() for row in store))
+
+        for signal in ("row-changed", "row-inserted", "row-deleted"):
+            store.connect(signal, update_empty_state)
+        renderer.connect("editing-started", lambda *_: empty_label.set_visible(False))
+        renderer.connect("editing-canceled", update_empty_state)
+        update_empty_state()
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         box.set_hexpand(True)
-        box.set_vexpand(True)
-        box.append(label_header)
-        box.append(scroll)
+        box.append(heading)
+        box.append(list_area)
         return tree, box, commit_edit
 
     def copy_selected_preset(self):
-        path, _column = self.tree_presets.get_cursor()
-        if path is None:
+        model, selected = self.tree_presets.get_selection().get_selected()
+        if selected is None:
             return
-        value = self.store_presets[path][0].strip()
+        value = model[selected][0].strip()
         if value:
             self.store_args.insert(len(self.store_args) - 1, [value])
 
@@ -2613,7 +2691,7 @@ def create_suggestion_popover(entry, window, on_pick, align_start=False):
     popover.add_css_class("suggestion-popover")
     popover.set_parent(entry)
     entry.connect("destroy", lambda w: popover.unparent())
-    window.connect("notify::is-active", lambda w, p: None if w.is_active() else popover.popdown())
+    active_handler = window.connect("notify::is-active", lambda w, p: None if w.is_active() else popover.popdown())
 
     def on_key_pressed(controller, keyval, keycode, state):
         if keyval == Gdk.KEY_Escape and popover.get_visible():
@@ -2656,6 +2734,11 @@ def create_suggestion_popover(entry, window, on_pick, align_start=False):
     click_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     click_controller.connect("pressed", on_click_outside)
     window.add_controller(click_controller)
+
+    def cleanup():
+        window.disconnect(active_handler)
+        window.remove_controller(click_controller)
+    popover.cleanup = cleanup
 
     listbox = Gtk.ListBox()
     listbox.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -2722,7 +2805,7 @@ def show_steamgriddb_picker(obj, category):
     ratios = {"cover": 600 / 900, "banner": BANNER_RATIO, "icon": 1.0}
     keys = {"cover": "grids", "banner": "heroes", "icon": "icons"}
 
-    dialog = Gtk.Dialog(title=titles.get(category), transient_for=obj)
+    dialog = Gtk.Dialog(title=titles.get(category), transient_for=obj.get_root() if isinstance(obj, Gtk.Widget) and not isinstance(obj, Gtk.Window) else obj)
     apply_titlebar_preference(dialog)
     hide_dialog_action_area(dialog)
     dialog.set_modal(True)

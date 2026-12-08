@@ -20,6 +20,33 @@ from faugus.path_manager import PRODUCT_NAME
 _background_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="faugus-backup-worker")
 
 
+def validate_restore_manifest(manifest):
+    """Reject malformed or path-escaping records before offering a restore."""
+    if not isinstance(manifest, dict):
+        return False
+    keys = ("games", "prefixes", "shortcuts", "protons")
+    if not any(key in manifest for key in keys):
+        return False
+    for key in keys:
+        entries = manifest.get(key, [])
+        if not isinstance(entries, list):
+            return False
+        for entry in entries:
+            if not isinstance(entry, dict):
+                return False
+            gameid = entry.get("gameid")
+            if (not isinstance(gameid, str) or not gameid.strip() or gameid in (".", "..")
+                    or "/" in gameid or "\\" in gameid or "\x00" in gameid):
+                return False
+            for field in ("title", "original_path"):
+                if field in entry and not isinstance(entry[field], str):
+                    return False
+            if key == "shortcuts" and (not isinstance(entry.get("original_paths", []), list)
+                                       or any(not isinstance(path, str) for path in entry.get("original_paths", []))):
+                return False
+    return True
+
+
 def run_in_background(fn, *args, **kwargs):
     return _background_executor.submit(fn, *args, **kwargs)
 

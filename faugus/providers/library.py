@@ -94,6 +94,7 @@ def imported_game_to_entry(game: ImportedGame, prefix_root=None, game_id=None):
         "source_id": game.source_id,
         "source_fingerprint": game.fingerprint(),
         "launch_uri": game.launch_uri,
+        "install_directory": game.working_directory if game.source in ("steam", "heroic") else "",
         "imported_at": datetime.now().astimezone().isoformat(),
         "favorite": False,
         "tags": [],

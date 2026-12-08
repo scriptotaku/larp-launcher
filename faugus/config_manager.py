@@ -19,8 +19,8 @@ class ConfigManager:
             'system-tray': 'False',
             'autostart-enabled': 'False',
             'mono-icon': 'False',
-            'interface-mode': 'List',
-            'labels-enabled': 'False',
+            'interface-mode': 'Covers',
+            'labels-enabled': 'True',
             'zoom-enabled': 'False',
             'auto-create-shortcuts': 'False',
             'wayland': 'False',
@@ -35,7 +35,7 @@ class ConfigManager:
             'minimized-startup-enabled': 'False',
             'categories-enabled': 'False',
             'auto-hide-enabled': 'False',
-            'sort-enabled': 'False',
+            'sort-enabled': 'True',
             'header-bar': 'False',
             'hide-title-bar': 'False',
             'backup-auto-enabled': 'False',
@@ -45,8 +45,8 @@ class ConfigManager:
             'backup-last-date': '',
             'startup-window-size': 'None',
             'interface-theme': 'system',
-            'accent-mode': 'system',
-            'accent-color': 'rgb(61,174,233)',
+            'accent-mode': 'launcher',
+            'accent-color': 'rgb(145,145,247)',
             'theme-engine': 'adwaita',
             'steamgriddb-api-key': '',
             'steamgriddb-enabled': 'False',
@@ -56,10 +56,11 @@ class ConfigManager:
             'background-color': 'rgb(61,174,233)',
             'overview-color': 'rgb(61,174,233)',
             'banner-enabled': 'True',
-            'grid-position': 'Middle',
+            'grid-position': 'Top',
             'grid-orientation': 'Vertical',
             'grid-max-children-enabled': 'False',
             'grid-max-children-per-line': '20',
+            'home-enabled': 'False',
             'overview-enabled': 'False',
             'width': '1280',
             'height': '720',
@@ -93,6 +94,8 @@ class ConfigManager:
     def get_accent_color(self):
         if self.config.get('accent-mode') == 'custom':
             return self.config.get('accent-color')
+        if self.config.get('accent-mode') == 'launcher':
+            return 'rgb(145,145,247)'
         return 'system'
 
     def set_value(self, key, value):

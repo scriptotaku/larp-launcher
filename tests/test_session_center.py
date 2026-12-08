@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import os
+import time
 import unittest
 
 from faugus.session_center import build_active_sessions, format_elapsed
@@ -38,6 +40,24 @@ class SessionCenterTests(unittest.TestCase):
             now=now,
         )
         self.assertEqual(sessions[0].elapsed_seconds, 900)
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "requires local timezone support")
+    def test_naive_launcher_start_uses_local_time(self):
+        previous = os.environ.get("TZ")
+        try:
+            os.environ["TZ"] = "Etc/GMT-5"
+            time.tzset()
+            sessions = build_active_sessions(
+                {"alpha": 4242}, play_sessions={"alpha": ("2026-12-07T11:30:00", 0)},
+                now=datetime(2026, 12, 7, 7, 0, tzinfo=timezone.utc),
+            )
+            self.assertEqual(sessions[0].elapsed_seconds, 1800)
+        finally:
+            if previous is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
 
     def test_format_elapsed(self):
         self.assertEqual(format_elapsed(0), "0s")

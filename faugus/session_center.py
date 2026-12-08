@@ -63,7 +63,8 @@ def _parse_datetime(value: Any) -> datetime | None:
         except ValueError:
             return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        # Launcher start timestamps use local wall time when no offset is stored.
+        parsed = parsed.astimezone()
     return parsed
 
 
@@ -96,7 +97,7 @@ def build_active_sessions(
     process_index = pid_starts if isinstance(pid_starts, Mapping) else {}
     reference = now or datetime.now(timezone.utc)
     if reference.tzinfo is None:
-        reference = reference.replace(tzinfo=timezone.utc)
+        reference = reference.astimezone()
 
     result: list[ActiveSession] = []
     for raw_game_id, raw_pid in running.items():

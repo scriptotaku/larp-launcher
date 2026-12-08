@@ -11,6 +11,7 @@ from gi.repository import GLib, Gtk
 
 from faugus.storage import collect_storage_report, format_bytes
 from faugus.window_utils import utility_header
+from faugus.game_catalog import format_game_title
 
 
 class StorageWindow(Gtk.Window):
@@ -31,7 +32,7 @@ class StorageWindow(Gtk.Window):
         header = utility_header(self, "Storage usage")
         refresh = Gtk.Button.new_from_icon_name("view-refresh-symbolic")
         refresh.set_tooltip_text("Recalculate storage")
-        refresh.set_accessible_name("Recalculate storage")
+        refresh.update_property([Gtk.AccessibleProperty.LABEL], ["Recalculate storage"])
         refresh.connect("clicked", lambda *_: self.refresh())
         header.pack_start(refresh)
 
@@ -52,9 +53,11 @@ class StorageWindow(Gtk.Window):
         self.refresh()
 
     def refresh(self):
+        self.spinner.set_visible(True)
         self.spinner.start()
         self.summary.set_text("Calculating…")
         self.warning.set_text("")
+        self.warning.set_visible(False)
         child = self.rows.get_first_child()
         while child is not None:
             following = child.get_next_sibling()
@@ -69,11 +72,13 @@ class StorageWindow(Gtk.Window):
 
     def _populate(self, report):
         self.spinner.stop()
+        self.spinner.set_visible(False)
         self.summary.set_text(
             f"Tracked data: {format_bytes(report.total_bytes)} · "
             f"Free on the first tracked drive: {format_bytes(report.free_bytes or 0)}"
         )
         if report.low_space:
+            self.warning.set_visible(True)
             self.warning.set_text("Warning: the tracked drive has less than 2 GiB free.")
         if not report.items:
             self.rows.append(Gtk.Label(label="No existing game, prefix, backup, or log paths found."))
@@ -82,7 +87,7 @@ class StorageWindow(Gtk.Window):
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             row.set_margin_top(5)
             row.set_margin_bottom(5)
-            label = Gtk.Label(label=f"{item.category} · {item.name}", xalign=0)
+            label = Gtk.Label(label=f"{item.category} · {format_game_title(item.name)}", xalign=0)
             label.set_hexpand(True)
             label.set_tooltip_text(item.path)
             row.append(label)

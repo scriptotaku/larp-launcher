@@ -1,3 +1,5 @@
+from faugus.window_utils import utility_header
+from faugus.game_catalog import format_game_title
 import os
 import shutil
 import warnings
@@ -119,6 +121,8 @@ class _RowCapMixin:
         return False
 
     def _apply_row_cap(self):
+        if not hasattr(self, "scrolled_window") or not hasattr(self, "treeview"):
+            return False
         self.scrolled_window.set_max_content_height(self._max_height_for_rows(10))
         return False
 
@@ -128,7 +132,7 @@ class _RowCapMixin:
     def _compute_sizes(self, size_lookup):
         for item in self.items:
             gameid = item["gameid"]
-            inode_map = size_lookup(item["path"], lambda: self.cancelled)
+            inode_map = size_lookup(item.get("size_path", item["path"]), lambda: self.cancelled)
             if self.cancelled:
                 return
             self.inode_maps[gameid] = inode_map
@@ -148,7 +152,7 @@ class PrefixSelectionList(_RowCapMixin):
 
         self.liststore = Gtk.ListStore(bool, str, str, str, str)
         for item in items:
-            self.liststore.append([False, item["title"], item["path"], _("Calculating..."), item["gameid"]])
+            self.liststore.append([False, format_game_title(item["title"]), item["path"], _("Calculating..."), item["gameid"]])
 
         self.treeview = Gtk.TreeView(model=self.liststore)
         self.treeview.set_headers_visible(True)
@@ -183,6 +187,8 @@ class PrefixSelectionList(_RowCapMixin):
         column_size = Gtk.TreeViewColumn(_("Size"), size_renderer, text=3)
         self.treeview.append_column(column_size)
 
+        for column in self.treeview.get_columns():
+            column.get_button().add_css_class("recovery-column-header")
         enable_cursor_cell_highlight(self.treeview)
 
         self.scrolled_window = Gtk.ScrolledWindow()
@@ -296,7 +302,7 @@ class PrefixShortcutList(_RowCapMixin):
             has_prefix = item["has_prefix"]
             any_has_prefix = any_has_prefix or has_prefix
             any_has_shortcut = any_has_shortcut or has_shortcut
-            self.liststore.append([False, False, False, has_shortcut, has_prefix, item["title"], item["path"], _("Calculating..."), item["gameid"]])
+            self.liststore.append([False, False, False, has_shortcut, has_prefix, format_game_title(item["title"]), item["path"], _("Calculating..."), item["gameid"]])
 
         self.treeview = Gtk.TreeView(model=self.liststore)
         self.treeview.set_headers_visible(True)
@@ -367,6 +373,8 @@ class PrefixShortcutList(_RowCapMixin):
         column_size = Gtk.TreeViewColumn(_("Size"), size_renderer, text=self.COL_SIZE_TEXT)
         self.treeview.append_column(column_size)
 
+        for column in self.treeview.get_columns():
+            column.get_button().add_css_class("recovery-column-header")
         enable_cursor_cell_highlight(self.treeview)
 
         self.scrolled_window = Gtk.ScrolledWindow()
@@ -528,16 +536,10 @@ class PrefixShortcutList(_RowCapMixin):
         return result
 
 
-class BackupWindow(Gtk.Dialog):
-    def __init__(self, parent):
-        super().__init__(title=_("Backup Settings"), transient_for=parent)
-        hide_dialog_action_area(self)
-        self.set_modal(True)
-        self.set_resizable(False)
-        self.connect("response", lambda d, r: d.close_dialog())
-        self.connect("close-request", lambda d: d.close_dialog() or True)
-
+class BackupContent:
+    def build_backup(self):
         self.backup_active = False
+        self._closed = False
         self.backup_running_poll_id = GLib.timeout_add(1000, self._poll_backup_running)
 
         self.config = load_config()
@@ -549,8 +551,8 @@ class BackupWindow(Gtk.Dialog):
         self.get_content_area().append(self.root_box)
 
         self.frame = Gtk.Frame()
-        self.frame.set_margin_start(10)
-        self.frame.set_margin_end(10)
+        self.frame.set_margin_start(18 if isinstance(self, BackupPage) else 10)
+        self.frame.set_margin_end(18 if isinstance(self, BackupPage) else 10)
         self.frame.set_margin_top(10)
         self.frame.set_margin_bottom(10)
 
@@ -560,9 +562,22 @@ class BackupWindow(Gtk.Dialog):
         self.main_box.set_margin_start(10)
         self.main_box.set_margin_end(10)
         self.frame.set_child(self.main_box)
-        self.root_box.append(self.frame)
+        content_scroll = Gtk.ScrolledWindow(vexpand=True)
+        content_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        content_scroll.set_child(self.frame)
+        self.root_box.append(content_scroll)
 
-        self.box_columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20, homogeneous=True)
+        heading = Gtk.Label(label=_("Protect your library"), xalign=0)
+        heading.add_css_class("recovery-heading")
+        self.main_box.append(heading)
+        if isinstance(self, BackupPage):
+            self.box_columns = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                           min_children_per_line=1, max_children_per_line=3,
+                                           column_spacing=16, row_spacing=14)
+            self.box_columns.set_valign(Gtk.Align.START)
+            self.box_columns.add_css_class("backup-controls")
+        else:
+            self.box_columns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20, homogeneous=True)
         self.main_box.append(self.box_columns)
 
         self.box_column_dest = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -756,12 +771,17 @@ class BackupWindow(Gtk.Dialog):
         self.button_cancel.set_hexpand(True)
         self.button_cancel.connect("clicked", self.on_cancel_clicked)
 
-        self.button_ok = Gtk.Button(label=_("Ok"))
+        self.button_ok = Gtk.Button(label=_("Save settings"))
         self.button_ok.set_hexpand(True)
         self.button_ok.connect("clicked", self.on_ok_clicked)
 
         self.bottom_box = build_bottom_button_box(self.button_cancel, self.button_ok)
-
+        self.bottom_box.set_homogeneous(False)
+        self.bottom_box.set_halign(Gtk.Align.END)
+        self.bottom_box.add_css_class("dialog-footer")
+        self.button_cancel.set_hexpand(False)
+        self.button_ok.set_hexpand(False)
+        self.button_ok.add_css_class("suggested-action")
         self.root_box.append(self.bottom_box)
 
         auto_enabled = self.config.get('backup-auto-enabled', 'False') == 'True'
@@ -792,6 +812,19 @@ class BackupWindow(Gtk.Dialog):
         self.update_backup_frequency_label()
 
         self.update_ui_state()
+        self.initial_backup_state = self.backup_state()
+
+    def backup_state(self):
+        pl = self.prefix_list
+        selections = tuple((row[pl.COL_GAMEID], bool(row[pl.COL_GAME_ACTIVE]),
+                            bool(row[pl.COL_PREFIX_ACTIVE]), bool(row[pl.COL_SHORTCUT_ACTIVE]))
+                           for row in pl.liststore)
+        runners = tuple((row[4], bool(row[0])) for row in self.proton_list.liststore)
+        return (self.entry_dest.get_text(), self.backup_frequency, self.backup_target_day,
+                int(self.spin_hour.get_value()), int(self.spin_minute.get_value()), selections, runners)
+
+    def has_unsaved_changes(self):
+        return not self._closed and self.backup_state() != self.initial_backup_state
 
     def build_backup_frequency_menu(self):
         menu = Gio.Menu()
@@ -871,7 +904,7 @@ class BackupWindow(Gtk.Dialog):
 
     def on_browse_clicked(self, widget):
         filechooser = new_file_chooser(
-            self,
+            self if isinstance(self, Gtk.Window) else self.get_root(),
             _("Select the backup destination"),
             Gtk.FileChooserAction.SELECT_FOLDER,
         )
@@ -898,7 +931,7 @@ class BackupWindow(Gtk.Dialog):
         GLib.idle_add(self._apply_settings_size, size)
 
     def _apply_settings_size(self, size):
-        if getattr(self, "prefix_list", None) is None:
+        if self._closed or getattr(self, "prefix_list", None) is None:
             return False
         self.settings_size_bytes = size
         self.update_backup_button_label()
@@ -944,8 +977,9 @@ class BackupWindow(Gtk.Dialog):
             try:
                 new_date = run_backup_with_notification(dest_path, prefixes, shortcuts, protons, games)
                 if new_date:
-                    self.config['backup-last-date'] = new_date
-                    save_config(self.config)
+                    latest_config = load_config()
+                    latest_config['backup-last-date'] = new_date
+                    save_config(latest_config)
                 GLib.idle_add(self.on_backup_finished, new_date)
             except Exception:
                 GLib.idle_add(self.on_backup_finished, None)
@@ -953,6 +987,8 @@ class BackupWindow(Gtk.Dialog):
         run_in_background(do_backup)
 
     def on_backup_finished(self, new_date):
+        if self._closed:
+            return False
         self.backup_active = False
         self.button_backup_now.set_sensitive(True)
         self.update_backup_button_label()
@@ -972,6 +1008,9 @@ class BackupWindow(Gtk.Dialog):
         return True
 
     def close_dialog(self):
+        if self._closed:
+            return
+        self._closed = True
         self.prefix_list.cancel()
         self.proton_list.cancel()
         if self.backup_running_poll_id is not None:
@@ -980,12 +1019,19 @@ class BackupWindow(Gtk.Dialog):
         self.insert_action_group("backupfreq", None)
         self.prefix_list.release()
         self.proton_list.release()
-        destroy_and_release(self)
+        if isinstance(self, Gtk.Window):
+            destroy_and_release(self)
+        else:
+            self.owner.close_backup_page(self)
 
     def on_cancel_clicked(self, widget):
         self.close_dialog()
 
     def on_ok_clicked(self, widget):
+        # The page may have remained open while other settings were saved.
+        # Merge backup options into the latest configuration instead of
+        # overwriting unrelated changes with an older snapshot.
+        self.config = load_config()
         is_enabled = self.backup_frequency != 'disabled'
         self.config['backup-auto-enabled'] = str(is_enabled)
 
@@ -1012,22 +1058,57 @@ class BackupWindow(Gtk.Dialog):
         self.close_dialog()
 
 
-class RestoreWindow(Gtk.Dialog):
+
+
+class BackupWindow(BackupContent, Gtk.Dialog):
+    """Standalone backup entry point retained for existing callers."""
     def __init__(self, parent):
-        super().__init__(title=_("Restore Backup"), transient_for=parent)
+        super().__init__(title=_("Backup Settings"), transient_for=parent)
         hide_dialog_action_area(self)
         self.set_modal(True)
-        self.set_resizable(False)
+        self.set_resizable(True)
+        self.connect("response", lambda d, r: d.close_dialog())
+        self.connect("close-request", lambda d: d.close_dialog() or True)
+        utility_header(self, _("Backups & recovery"))
+        self.set_default_size(960, 540)
+        self.build_backup()
 
+
+class BackupPage(BackupContent, Gtk.Box):
+    """Backup configuration and selection within the main launcher."""
+    def __init__(self, owner):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.owner = owner
+        self.add_css_class("backup-page")
+        header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        header.add_css_class("backup-page-heading")
+        back = Gtk.Button(label=_("Back to settings"), halign=Gtk.Align.START)
+        back.connect("clicked", lambda *_: owner.return_from_backup())
+        header.append(back)
+        header.append(Gtk.Label(label=_("Backups & recovery"), xalign=0, css_classes=["brand-title"]))
+        header.append(Gtk.Label(label=_("Choose what to protect and where to save it."), xalign=0, wrap=True, css_classes=["brand-subtitle"]))
+        self.append(header)
+        self.content_area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.append(self.content_area)
+        self.build_backup()
+
+    def get_content_area(self):
+        return self.content_area
+
+
+class RestoreContent:
+    def build_restore(self):
+        self.restoring = False
         self.temp_dir = None
+        self.extract_cancel_event = None
         self.is_closed = False
 
         self.root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.get_content_area().append(self.root_box)
 
         self.frame = Gtk.Frame()
-        self.frame.set_margin_start(10)
-        self.frame.set_margin_end(10)
+        self.frame.set_margin_start(18 if isinstance(self, RestorePage) else 10)
+        self.frame.set_margin_end(18 if isinstance(self, RestorePage) else 10)
         self.frame.set_margin_top(10)
         self.frame.set_margin_bottom(10)
 
@@ -1037,7 +1118,10 @@ class RestoreWindow(Gtk.Dialog):
         self.main_box.set_margin_start(10)
         self.main_box.set_margin_end(10)
         self.frame.set_child(self.main_box)
-        self.root_box.append(self.frame)
+        content_scroll = Gtk.ScrolledWindow(vexpand=True)
+        content_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        content_scroll.set_child(self.frame)
+        self.root_box.append(content_scroll)
 
         self.progress_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.progress_box.set_margin_top(40)
@@ -1057,12 +1141,18 @@ class RestoreWindow(Gtk.Dialog):
         self.button_cancel.set_hexpand(True)
         self.button_cancel.connect("clicked", self.on_cancel_clicked)
 
-        self.button_ok = Gtk.Button(label=_("Ok"))
+        self.button_ok = Gtk.Button(label=_("Restore selected"))
         self.button_ok.set_hexpand(True)
         self.button_ok.connect("clicked", self.on_ok_clicked)
         self.button_ok.set_sensitive(False)
 
         self.bottom_box = build_bottom_button_box(self.button_cancel, self.button_ok)
+        self.bottom_box.set_homogeneous(False)
+        self.bottom_box.set_halign(Gtk.Align.END)
+        self.bottom_box.add_css_class("dialog-footer")
+        self.button_cancel.set_hexpand(False)
+        self.button_ok.set_hexpand(False)
+        self.button_ok.add_css_class("destructive-action" if isinstance(self, RestorePage) else "suggested-action")
         self.root_box.append(self.bottom_box)
 
     def _pulse_progress(self):
@@ -1070,6 +1160,12 @@ class RestoreWindow(Gtk.Dialog):
         return True
 
     def load_content(self, temp_dir, manifest):
+        if isinstance(self, Gtk.Window):
+            self.set_default_size(840, 480)
+            self.set_size_request(840, 480)
+        heading = Gtk.Label(label=_("Choose what to restore"), xalign=0)
+        heading.add_css_class("recovery-heading")
+        self.main_box.append(heading)
         self.temp_dir = temp_dir
 
         manifest_games = manifest.get("games", [])
@@ -1086,13 +1182,14 @@ class RestoreWindow(Gtk.Dialog):
             seen_gameids.add(gameid)
             src = os.path.join(temp_dir, "prefixes", gameid)
             has_prefix = os.path.isdir(src)
-            size_bytes = get_dir_size(src) if has_prefix else 0
+            size_bytes = 0
             shortcut_group = shortcuts_by_gameid.get(gameid)
             items.append({
                 "gameid": gameid,
                 "title": entry.get("title", gameid),
                 "path": entry.get("original_path", ""),
                 "size_bytes": size_bytes,
+                "size_path": src,
                 "has_prefix": has_prefix,
                 "shortcut_files": shortcut_group.get("original_paths", []) if shortcut_group else [],
             })
@@ -1106,6 +1203,7 @@ class RestoreWindow(Gtk.Dialog):
                 "title": group.get("title", gameid),
                 "path": "",
                 "size_bytes": 0,
+                "size_path": os.path.join(temp_dir, "prefixes", gameid),
                 "has_prefix": False,
                 "shortcut_files": group.get("original_paths", []),
             })
@@ -1120,11 +1218,12 @@ class RestoreWindow(Gtk.Dialog):
                 "title": entry.get("title", gameid),
                 "path": "",
                 "size_bytes": 0,
+                "size_path": os.path.join(temp_dir, "prefixes", gameid),
                 "has_prefix": False,
                 "shortcut_files": [],
             })
 
-        self.prefix_list = PrefixShortcutList(items)
+        self.prefix_list = PrefixShortcutList(items, size_lookup=get_dir_inode_map)
         pl = self.prefix_list
         for row in pl.liststore:
             row[pl.COL_GAME_ACTIVE] = True
@@ -1139,16 +1238,17 @@ class RestoreWindow(Gtk.Dialog):
         proton_items = []
         for entry in manifest_protons:
             src = os.path.join(temp_dir, "protons", entry["gameid"])
-            size_bytes = get_dir_size(src) if os.path.isdir(src) else 0
+            size_bytes = 0
             proton_items.append({
                 "gameid": entry["gameid"],
                 "title": entry.get("title", entry["gameid"]),
                 "path": entry.get("original_path", ""),
                 "size_bytes": size_bytes,
+                "size_path": src,
             })
 
         self.proton_list = PrefixSelectionList(
-            proton_items, title_column_label=_("Proton"), path_column_label=_("Path"))
+            proton_items, size_lookup=get_dir_inode_map, title_column_label=_("Proton"), path_column_label=_("Path"))
         for row in self.proton_list.liststore:
             row[0] = True
         self.proton_list.sync_select_all_checkbox()
@@ -1159,8 +1259,9 @@ class RestoreWindow(Gtk.Dialog):
         self._hide_progress()
 
     def _recenter(self):
-        self.set_visible(False)
-        GLib.idle_add(self.present)
+        if isinstance(self, Gtk.Window):
+            self.set_visible(False)
+            GLib.idle_add(self.present)
 
     def _show_progress(self, text):
         self.progress_label.set_text(text)
@@ -1187,11 +1288,18 @@ class RestoreWindow(Gtk.Dialog):
             self.progress_timer_id = None
         for selection_list in (getattr(self, "prefix_list", None), getattr(self, "proton_list", None)):
             if selection_list is not None:
+                selection_list.cancel()
                 selection_list.release()
-        destroy_and_release(self)
+        if isinstance(self, Gtk.Window):
+            destroy_and_release(self)
+        else:
+            self.owner.close_restore_page(self)
 
     def on_cancel_clicked(self, widget):
-        shutil.rmtree(FAUGUS_TEMP, ignore_errors=True)
+        if self.extract_cancel_event is not None:
+            self.extract_cancel_event.set()
+        elif self.temp_dir:
+            shutil.rmtree(self.temp_dir, ignore_errors=True)
         self.discard()
 
     def on_ok_clicked(self, widget):
@@ -1200,6 +1308,9 @@ class RestoreWindow(Gtk.Dialog):
                 return
 
             self.is_closed = True
+            self.restoring = True
+            if isinstance(self, RestorePage):
+                self.back_button.set_sensitive(False)
             self.button_ok.set_sensitive(False)
             self.button_cancel.set_sensitive(False)
             self._show_progress(_("Restoring backup..."))
@@ -1232,7 +1343,7 @@ class RestoreWindow(Gtk.Dialog):
                     for item in selected_protons:
                         restore_backup_item(temp_dir, "protons", item["gameid"], item["path"])
 
-                    shutil.rmtree(FAUGUS_TEMP, ignore_errors=True)
+                    shutil.rmtree(temp_dir, ignore_errors=True)
                 except Exception as e:
                     error = e
                 GLib.idle_add(finish_restore, error)
@@ -1240,12 +1351,15 @@ class RestoreWindow(Gtk.Dialog):
             def finish_restore(error):
                 if error is not None:
                     self.is_closed = False
+                    self.restoring = False
+                    if isinstance(self, RestorePage):
+                        self.back_button.set_sensitive(True)
                     self._hide_progress()
                     self.button_ok.set_sensitive(True)
                     self.button_cancel.set_sensitive(True)
                     show_message_dialog(
                         _("Failed to restore backup:") + f"\n{error}",
-                        parent=self,
+                        parent=self if isinstance(self, Gtk.Window) else self.get_root(),
                         confirm_label=_("Ok"),
                     )
                     return False
@@ -1256,12 +1370,56 @@ class RestoreWindow(Gtk.Dialog):
             run_in_background(restore_worker)
 
         show_message_dialog(
-            _("Are you sure you want to overwrite the settings?"),
-            parent=self,
+            _("Restore selected backup?"),
+            _("Current launcher settings, library data and launcher-created shortcuts will be replaced. This cannot be undone."),
+            parent=self if isinstance(self, Gtk.Window) else self.get_root(),
             confirm_label=_("Yes"),
             cancel_label=_("No"),
             callback=on_confirm,
         )
+
+
+
+class RestoreWindow(RestoreContent, Gtk.Dialog):
+    """Standalone restore entry point retained for existing integrations."""
+    def __init__(self, parent):
+        super().__init__(title=_("Restore Backup"), transient_for=parent)
+        hide_dialog_action_area(self)
+        self.set_modal(True)
+        self.set_resizable(True)
+        utility_header(self, _("Restore backup"))
+        self.set_default_size(640, 260)
+        self.build_restore()
+        def on_close_request(*_args):
+            if not self.restoring:
+                self.on_cancel_clicked(None)
+            return True
+        self.connect("close-request", on_close_request)
+
+
+class RestorePage(RestoreContent, Gtk.Box):
+    """Review and restore a backup inside the launcher shell."""
+    def __init__(self, owner, on_response):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.owner, self.on_response = owner, on_response
+        self.add_css_class("restore-page")
+        header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        header.add_css_class("backup-page-heading")
+        self.back_button = Gtk.Button(label=_("Back to settings"), halign=Gtk.Align.START)
+        self.back_button.connect("clicked", lambda *_: owner.return_from_restore())
+        header.append(self.back_button)
+        header.append(Gtk.Label(label=_("Restore backup"), xalign=0, css_classes=["brand-title"]))
+        header.append(Gtk.Label(label=_("Review the contents before restoring."), xalign=0, wrap=True, css_classes=["brand-subtitle"]))
+        self.append(header)
+        self.content_area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, vexpand=True)
+        self.append(self.content_area)
+        self.build_restore()
+
+    def get_content_area(self):
+        return self.content_area
+
+    def response(self, response_id):
+        self.on_response(self, response_id)
 
 
 def restore_settings(settings_dir, selected_games=None):

@@ -140,5 +140,16 @@ class ImportPreviewTests(unittest.TestCase):
             self.assertEqual(entry["game_arguments"], "lutris:rungame/example")
 
 
+
+class ImportClassificationTests(unittest.TestCase):
+    def test_verified_components_and_unknown_entries(self):
+        from faugus.providers import ImportedGame
+        from faugus.providers.classification import classify_import
+        self.assertEqual(classify_import(ImportedGame("steam", "1493710", "Localized title")), ("runtime", True))
+        self.assertEqual(classify_import(ImportedGame("steam", "2180100", "Localized title")), ("runtime", True))
+        self.assertEqual(classify_import(ImportedGame("steam", "42", "Proton Test")), ("tool", False))
+        self.assertEqual(classify_import(ImportedGame("steam", "43", "Unclassified")), ("unknown", False))
+        self.assertEqual(classify_import(ImportedGame("heroic", "gog:1", "A game", metadata={"app_type": "game"})), ("game", True))
+
 if __name__ == "__main__":
     unittest.main()

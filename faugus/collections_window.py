@@ -13,7 +13,7 @@ from faugus.window_utils import utility_header
 class CollectionsWindow(Gtk.Window):
     def __init__(self, parent, path, on_changed=None):
         super().__init__(title="Custom collections", transient_for=parent, modal=True)
-        self.set_default_size(560, 520)
+        self.set_default_size(620, 480)
         self.path = path
         self.on_changed = on_changed
         self.collections = load_collections(path)
@@ -37,7 +37,13 @@ class CollectionsWindow(Gtk.Window):
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.listbox.add_css_class("boxed-list")
         scrolled = Gtk.ScrolledWindow(vexpand=True)
-        scrolled.set_child(self.listbox)
+        list_overlay = Gtk.Overlay()
+        list_overlay.set_child(self.listbox)
+        self.empty = Gtk.Label(label="No collections yet\nSave a search below to organize your library.", wrap=True, justify=Gtk.Justification.CENTER)
+        self.empty.add_css_class("preferences-description")
+        self.empty.set_can_target(False)
+        list_overlay.add_overlay(self.empty)
+        scrolled.set_child(list_overlay)
         root.append(scrolled)
 
         form = Gtk.Grid(column_spacing=8, row_spacing=8)
@@ -45,18 +51,22 @@ class CollectionsWindow(Gtk.Window):
         self.name_entry.set_hexpand(True)
         self.query_entry = Gtk.Entry(placeholder_text="Search query, e.g. is:favorite tag:coop")
         self.query_entry.set_hexpand(True)
-        form.attach(self.name_entry, 0, 0, 1, 1)
-        form.attach(self.query_entry, 1, 0, 1, 1)
+        form.attach(Gtk.Label(label="Collection name", xalign=0), 0, 0, 1, 1)
+        form.attach(self.name_entry, 0, 1, 2, 1)
+        form.attach(Gtk.Label(label="Search query", xalign=0), 0, 2, 1, 1)
+        form.attach(self.query_entry, 0, 3, 2, 1)
         add = Gtk.Button(label="Save collection")
         add.add_css_class("suggested-action")
         add.connect("clicked", self._save_collection)
-        form.attach(add, 2, 0, 1, 1)
+        form.attach(add, 1, 4, 1, 1)
+        add.set_halign(Gtk.Align.END)
         root.append(form)
         self.status = Gtk.Label(xalign=0)
         root.append(self.status)
         self._reload()
 
     def _reload(self):
+        self.empty.set_visible(not self.collections)
         child = self.listbox.get_first_child()
         while child is not None:
             following = child.get_next_sibling()
