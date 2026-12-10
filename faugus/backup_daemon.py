@@ -16,6 +16,7 @@ from gi.repository import GLib, Gio
 
 from faugus.language_config import *
 from faugus.path_manager import PRODUCT_NAME
+from faugus.core import update_json_file
 
 _background_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="faugus-backup-worker")
 
@@ -76,8 +77,11 @@ def atomic_write(filepath, write_func):
 def load_json_file(filepath, default=None):
     try:
         with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+            data = json.load(f)
+        if default is not None and not isinstance(data, type(default)):
+            raise ValueError(f"Unexpected data format in {filepath}")
+        return data
+    except FileNotFoundError:
         return default if default is not None else []
 
 
@@ -95,8 +99,15 @@ def load_config():
     return load_json_file(CONFIG_FILE_DIR, default={})
 
 
-def save_config(config):
-    save_json_file(config, CONFIG_FILE_DIR)
+def save_config(config, keys=None, remove=()):
+    keys = tuple(config) if keys is None else tuple(keys)
+    def merge(current):
+        for key in keys:
+            if key in config:
+                current[key] = config[key]
+        for key in remove:
+            current.pop(key, None)
+    update_json_file(CONFIG_FILE_DIR, dict, merge)
 
 
 def get_dir_inode_map(path, cancelled=None):
@@ -583,7 +594,7 @@ def _perform_scheduled_backup(config):
         return
     config['backup-last-date'] = new_date
     config['backup-last-auto-date'] = new_date
-    save_config(config)
+    save_config(config, keys=("backup-last-date", "backup-last-auto-date"))
 
 
 def _run_scheduled_backup_if_due(config):
@@ -705,7 +716,7 @@ def unique_backup_path(dest_dir, filename=None):
 def suppress_immediate_auto_backup(config):
     if 'backup-last-auto-date' in config or config.get('backup-auto-enabled') == 'True':
         config['backup-last-auto-date'] = datetime.now().strftime("%Y-%m-%d %H:%M")
-        save_config(config)
+        save_config(config, keys=("backup-last-auto-date",))
 
 
 def get_last_monthly_target(today, target_day):

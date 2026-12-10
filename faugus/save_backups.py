@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
+import tempfile
 
 
 COMMON_PREFIX_SAVE_DIRS = (
@@ -135,7 +137,6 @@ def create_save_backup(plan: SaveBackupPlan, destination) -> Path:
         raise ValueError("No save files are available to back up.")
     destination = Path(destination).expanduser()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = destination.with_suffix(destination.suffix + ".tmp")
     manifest = {
         "format": "larp-save-backup",
         "version": 1,
@@ -146,18 +147,23 @@ def create_save_backup(plan: SaveBackupPlan, destination) -> Path:
         "bytes": plan.bytes,
         "paths": [str(path) for path in plan.paths],
     }
+    fd, temporary_name = tempfile.mkstemp(prefix=".larp-save-", suffix=".tmp", dir=destination.parent)
+    temporary = Path(temporary_name)
     try:
-        with tarfile.open(temporary, "w:gz") as archive:
-            for index, path in enumerate(plan.paths, 1):
-                if path.is_symlink():
-                    continue
-                archive.add(path, arcname=_safe_archive_name(path, index), recursive=True, filter=lambda info: None if info.issym() or info.islnk() else info)
-            payload = json.dumps(manifest, indent=2).encode("utf-8")
-            info = tarfile.TarInfo("manifest.json")
-            info.size = len(payload)
-            archive.addfile(info, io.BytesIO(payload))
+        with os.fdopen(fd, "wb") as output:
+            with tarfile.open(fileobj=output, mode="w:gz") as archive:
+                for index, path in enumerate(plan.paths, 1):
+                    if path.is_symlink():
+                        continue
+                    archive.add(path, arcname=_safe_archive_name(path, index), recursive=True, filter=lambda info: None if info.issym() or info.islnk() else info)
+                payload = json.dumps(manifest, indent=2).encode("utf-8")
+                info = tarfile.TarInfo("manifest.json")
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+            output.flush()
+            os.fsync(output.fileno())
         temporary.replace(destination)
-    except Exception:
+    except BaseException:
         temporary.unlink(missing_ok=True)
         raise
     return destination

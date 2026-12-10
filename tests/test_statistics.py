@@ -40,6 +40,10 @@ class SessionHistoryTests(unittest.TestCase):
                 handle.write('{"unfinished":')
 
             self.assertEqual(history.load(), [expected])
+            next_session = session("b", "Beta", "2026-12-04T12:00:00+00:00", 60)
+            history.append(next_session)
+            self.assertEqual(history.load(), [expected, next_session])
+            self.assertIn('{"unfinished":\n', path.read_text())
 
     def test_export_is_readable_json(self):
         with TemporaryDirectory() as directory:
@@ -51,6 +55,16 @@ class SessionHistoryTests(unittest.TestCase):
             exported = json.loads(export_path.read_text(encoding="utf-8"))
             self.assertEqual(exported["schema_version"], 1)
             self.assertEqual(exported["sessions"][0]["title"], "Alpha")
+
+    def test_invalid_utf8_history_does_not_hide_later_sessions(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.jsonl"
+            path.write_bytes(b"\xff broken\n")
+            history = SessionHistory(path)
+            record = session("a", "Alpha", "2026-12-04T10:00:00+00:00", 60)
+            history.append(record)
+            self.assertEqual(history.load(), [record])
+            self.assertTrue(path.read_bytes().startswith(b"\xff broken\n"))
 
 
 class StatisticsTests(unittest.TestCase):

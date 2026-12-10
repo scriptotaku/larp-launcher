@@ -1,5 +1,7 @@
 from faugus.language_config import *
-from faugus.core import load_json_file, save_json_file
+from faugus.core import update_json_file, ConcurrentUpdateError
+import json
+import copy
 
 
 class ConfigManager:
@@ -77,7 +79,14 @@ class ConfigManager:
         self.load_config()
 
     def load_config(self):
-        self.config = load_json_file(CONFIG_FILE_DIR, default={})
+        try:
+            with open(CONFIG_FILE_DIR, "r", encoding="utf-8") as source:
+                self.config = json.load(source)
+        except FileNotFoundError:
+            self.config = {}
+        if not isinstance(self.config, dict):
+            raise ValueError(f"Unexpected configuration format in {CONFIG_FILE_DIR}")
+        self._snapshot = copy.deepcopy(self.config)
 
         updated = False
         for key, default_value in self.default_config.items():
@@ -89,7 +98,20 @@ class ConfigManager:
             self.save_config()
 
     def save_config(self):
-        save_json_file(self.config, CONFIG_FILE_DIR)
+        changes = {key: value for key, value in self.config.items()
+                   if key not in self._snapshot or self._snapshot[key] != value}
+        def merge(current):
+            for key, value in changes.items():
+                if key not in self._snapshot and self.default_config.get(key) == value:
+                    current.setdefault(key, value)
+                else:
+                    if (key in self._snapshot and current.get(key) != self._snapshot[key]
+                            and current.get(key) != value):
+                        raise ConcurrentUpdateError(f"Setting {key!r} changed in another process; reload and try again")
+                    current[key] = value
+            return current.copy()
+        self.config = update_json_file(CONFIG_FILE_DIR, dict, merge)
+        self._snapshot = copy.deepcopy(self.config)
 
     def get_accent_color(self):
         if self.config.get('accent-mode') == 'custom':

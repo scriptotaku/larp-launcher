@@ -413,7 +413,11 @@ class LibraryImportContent:
             self.candidates,
             prefix_root=self.prefix_root,
         )
-        self.on_apply(merged)
+        try:
+            self.on_apply(merged)
+        except (OSError, ValueError, TypeError) as error:
+            self.status.set_text(f"Could not import games: {error}")
+            return
         self.close()
 
 

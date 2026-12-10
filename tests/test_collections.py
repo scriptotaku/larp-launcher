@@ -2,10 +2,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from faugus.collections import Collection, collection_games, load_collections, save_collections, upsert_collection
+from faugus.collections import Collection, collection_games, load_collections, save_collections, update_collections, upsert_collection
 
 
 class CollectionTests(unittest.TestCase):
+    def test_updates_preserve_existing_and_reject_damage(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "collections.json"
+            update_collections(path, lambda current: upsert_collection(current, "One", "tag:one"))
+            update_collections(path, lambda current: upsert_collection(current, "Two", "tag:two"))
+            self.assertEqual({item.name for item in load_collections(path)}, {"One", "Two"})
+            path.write_text("{broken")
+            with self.assertRaises(ValueError):
+                update_collections(path, lambda current: upsert_collection(current, "Three", ""))
+            self.assertEqual(path.read_text(), "{broken")
+
     def test_collections_round_trip_and_query_games(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "collections.json"

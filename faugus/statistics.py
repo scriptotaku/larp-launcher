@@ -10,6 +10,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 import json
+import fcntl
 import os
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
@@ -105,17 +106,24 @@ class SessionHistory:
         payload = json.dumps(
             session.to_dict(), ensure_ascii=False, separators=(",", ":")
         )
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(payload + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        with self.path.with_name(self.path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.path.open("a+b") as handle:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell():
+                    handle.seek(-1, os.SEEK_END)
+                    if handle.read(1) != b"\n":
+                        handle.write(b"\n")
+                handle.write((payload + "\n").encode("utf-8"))
+                handle.flush()
+                os.fsync(handle.fileno())
 
     def load(self):
         if not self.path.exists():
             return []
 
         sessions = []
-        with self.path.open("r", encoding="utf-8") as handle:
+        with self.path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 try:
                     sessions.append(SessionRecord.from_dict(json.loads(line)))
@@ -139,8 +147,13 @@ class SessionHistory:
         temporary.replace(destination)
 
     def clear(self):
-        if self.path.exists():
-            self.path.unlink()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.with_name(self.path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                self.path.unlink()
+            except FileNotFoundError:
+                pass
 
 
 @dataclass(frozen=True)

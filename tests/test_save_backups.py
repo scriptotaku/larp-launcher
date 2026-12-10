@@ -1,12 +1,54 @@
 import tarfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from faugus.save_backups import create_save_backup, plan_save_backup
 
 
 class SaveBackupTests(unittest.TestCase):
+    def test_concurrent_backups_use_separate_staging_files(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "saves"
+            source.mkdir()
+            (source / "slot.sav").write_text("save data")
+            plan = plan_save_backup({"gameid": "g", "save_paths": [str(source)]})
+            destination = root / "backup.tar.gz"
+            legacy_temp = root / "backup.tar.gz.tmp"
+            legacy_temp.write_text("unrelated")
+            barrier = threading.Barrier(2)
+            open_tar = tarfile.open
+            def synchronized_open(*args, **kwargs):
+                if kwargs.get("mode") == "w:gz":
+                    barrier.wait(timeout=5)
+                return open_tar(*args, **kwargs)
+            with patch("faugus.save_backups.tarfile.open", side_effect=synchronized_open):
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    list(workers.map(lambda _: create_save_backup(plan, destination), range(2)))
+            with open_tar(destination, "r:gz") as archive:
+                self.assertIn("manifest.json", archive.getnames())
+            self.assertEqual(legacy_temp.read_text(), "unrelated")
+            self.assertFalse(list(root.glob(".larp-save-*")))
+
+    def test_failed_backup_keeps_existing_archive(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "saves"
+            source.mkdir()
+            (source / "slot.sav").write_text("data")
+            destination = root / "backup.tar.gz"
+            destination.write_bytes(b"existing archive")
+            plan = plan_save_backup({"gameid": "g", "save_paths": [str(source)]})
+            with patch("faugus.save_backups.tarfile.open", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    create_save_backup(plan, destination)
+            self.assertEqual(destination.read_bytes(), b"existing archive")
+            self.assertFalse(list(root.glob(".larp-save-*")))
+
     def test_plan_discovers_declared_saves_and_reports_size(self):
         with TemporaryDirectory() as directory:
             prefix = Path(directory) / "prefix"

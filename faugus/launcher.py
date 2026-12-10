@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 
 import colorsys
+import copy
 import filecmp
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 import warnings
 import weakref
 from pathlib import Path
@@ -44,8 +46,10 @@ from faugus.collections_page import CollectionsPage
 from faugus.storage_page import StoragePage
 from faugus.logs_page import GameLogsPage
 from faugus.diagnostics import inspect_game
+from faugus.deletion_safety import StagedPrefixRemoval, owned_desktop_shortcut, validate_game_file_id, validate_prefix_removal
 from faugus.diagnostics_window import DiagnosticsPage
 from faugus.library_filters import game_matches_query
+from faugus.library_persistence import change_categories, merge_game_edits, replace_custom_order, replace_list_if_unchanged
 from faugus.library_exchange import dumps_game_definition
 from faugus.capsules import create_capsule
 from faugus.collections import collection_games, load_collections
@@ -195,12 +199,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.library_watch_snapshot = None
         self.library_watch_pending = False
 
-        if not os.path.exists(RUNNING_GAMES):
-            save_json_file({}, RUNNING_GAMES)
-
         self.running = load_json_file(RUNNING_GAMES, {})
-        if not isinstance(self.running, dict):
-            self.running = {}
+        self._running_saved_snapshot = self.running.copy()
 
         add_css_once("main_window", """
             .list-row-entry {
@@ -1608,7 +1608,17 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         return True
 
     def save_running(self):
-        save_json_file(self.running, RUNNING_GAMES)
+        previous = self._running_saved_snapshot
+        current = self.running.copy()
+        def merge(data):
+            for gameid, pid in current.items():
+                if previous.get(gameid) != pid:
+                    data[gameid] = pid
+            for gameid, pid in previous.items():
+                if gameid not in current and data.get(gameid) == pid:
+                    data.pop(gameid, None)
+        update_json_file(RUNNING_GAMES, dict, merge)
+        self._running_saved_snapshot = current
 
     def tray_daemon_running(self):
         connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -1954,6 +1964,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.playtime_data = {}
         self.latest_games_order = {}
         self.custom_order_data = {}
+        self._custom_order_snapshot = {}
 
         self.button_category = Gtk.Button(label=self.current_category)
         self.button_category.add_css_class("main-control")
@@ -1985,6 +1996,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             self.custom_order_data.clear()
             self.custom_order_data.update(load_json_file(CUSTOM_ORDER, default={}))
+            self._custom_order_snapshot = copy.deepcopy(self.custom_order_data)
 
         def on_sort_button_clicked(widget):
             popover = Gtk.Popover()
@@ -2136,7 +2148,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             def on_drag_end(source, drag, delete_data):
                 self._drag_source_id = None
                 if self.current_sort_id == "custom":
-                    save_json_file(self.custom_order_data, CUSTOM_ORDER)
+                    self._save_custom_order()
 
             drag_source = Gtk.DragSource()
             drag_source.set_actions(Gdk.DragAction.MOVE)
@@ -2588,7 +2600,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 self._carrousel_dnd_timeout_id = None
                 self.apply_pending_carrousel_reorder()
             if self.current_sort_id == "custom":
-                save_json_file(self.custom_order_data, CUSTOM_ORDER)
+                self._save_custom_order()
 
         drag_source = Gtk.DragSource()
         drag_source.set_actions(Gdk.DragAction.MOVE)
@@ -2651,6 +2663,18 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         ordered.insert(dst, source_id)
         for idx, gid in enumerate(ordered):
             self.custom_order_data[gid] = idx
+        return True
+
+    def _save_custom_order(self):
+        desired = copy.deepcopy(self.custom_order_data)
+        def update(current):
+            replace_custom_order(current, self._custom_order_snapshot, desired)
+        try:
+            update_json_file(CUSTOM_ORDER, dict, update)
+        except (OSError, ValueError, TypeError) as error:
+            self.show_warning_dialog_main(self, _("Could not save custom order"), str(error))
+            return False
+        self._custom_order_snapshot = desired
         return True
 
     def carrousel_slot_size(self):
@@ -3338,8 +3362,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                         listbox.remove(row)
                     return False
 
-                cats.append(new_cat)
-                self._save_categories(sorted(cats, key=str.lower))
+                if not self._change_categories(None, new_cat):
+                    populate_dialog_list()
+                    return False
                 populate_dialog_list()
                 return False
 
@@ -3395,9 +3420,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     return False
 
                 if old_cat in cats:
-                    idx = cats.index(old_cat)
-                    cats[idx] = new_cat
-                    self._save_categories(sorted(cats, key=str.lower))
+                    if not self._change_categories(old_cat, new_cat):
+                        populate_dialog_list()
+                        return False
                     self._update_games_category(old_cat, new_cat)
 
                     if self.current_category == old_cat:
@@ -3428,8 +3453,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             cats = self._get_current_categories()
             if cat_to_remove in cats:
-                cats.remove(cat_to_remove)
-                self._save_categories(cats)
+                if not self._change_categories(cat_to_remove, None):
+                    populate_dialog_list()
+                    return
                 self._remove_games_category(cat_to_remove)
 
                 if self.current_category == cat_to_remove:
@@ -3449,8 +3475,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         dialog.connect("response", lambda d, r: destroy_and_release(d))
         dialog.present()
 
-    def _save_categories(self, categories):
-        save_json_file(list(categories), CATEGORIES_FILE)
+    def _change_categories(self, old, new):
+        def update(categories):
+            change_categories(categories, old, new)
+        try:
+            update_json_file(CATEGORIES_FILE, list, update)
+        except (OSError, ValueError, TypeError) as error:
+            self.show_warning_dialog_main(self, _("Could not save categories"), str(error))
+            return False
+        return True
 
     def _get_current_categories(self):
         return [cat.strip() for cat in load_json_file(CATEGORIES_FILE, default=[]) if cat.strip()]
@@ -3463,21 +3496,18 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
     def _update_games_category(self, old_cat, new_cat):
         try:
-            data = load_json_file(GAMES_JSON, [])
-            changed = False
-
-            for item in data:
-                raw_cat = item.get("category", [])
-                if isinstance(raw_cat, str) and raw_cat == old_cat:
-                    item["category"] = [new_cat]
-                    changed = True
-                elif isinstance(raw_cat, list) and old_cat in raw_cat:
-                    raw_cat = [new_cat if c == old_cat else c for c in raw_cat]
-                    item["category"] = list(dict.fromkeys(raw_cat))
-                    changed = True
-
-            if changed:
-                save_json_file(data, GAMES_JSON)
+            def update(data):
+                changed = False
+                for item in data:
+                    raw_cat = item.get("category", [])
+                    if isinstance(raw_cat, str) and raw_cat == old_cat:
+                        item["category"] = [new_cat]
+                        changed = True
+                    elif isinstance(raw_cat, list) and old_cat in raw_cat:
+                        item["category"] = list(dict.fromkeys(new_cat if c == old_cat else c for c in raw_cat))
+                        changed = True
+                return changed
+            if update_json_file(GAMES_JSON, list, update):
                 for g in self.games:
                     child_cat = g.category
                     if isinstance(child_cat, str) and child_cat == old_cat:
@@ -3490,24 +3520,22 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
     def _remove_games_category(self, cat_to_remove):
         try:
-            data = load_json_file(GAMES_JSON, [])
-            changed = False
-
-            for item in data:
-                raw_cat = item.get("category", [])
-                if isinstance(raw_cat, str) and raw_cat == cat_to_remove:
-                    item.pop("category", None)
-                    changed = True
-                elif isinstance(raw_cat, list) and cat_to_remove in raw_cat:
-                    raw_cat.remove(cat_to_remove)
-                    if not raw_cat:
+            def update(data):
+                changed = False
+                for item in data:
+                    raw_cat = item.get("category", [])
+                    if isinstance(raw_cat, str) and raw_cat == cat_to_remove:
                         item.pop("category", None)
-                    else:
-                        item["category"] = raw_cat
-                    changed = True
-
-            if changed:
-                save_json_file(data, GAMES_JSON)
+                        changed = True
+                    elif isinstance(raw_cat, list) and cat_to_remove in raw_cat:
+                        raw_cat = [value for value in raw_cat if value != cat_to_remove]
+                        if raw_cat:
+                            item["category"] = raw_cat
+                        else:
+                            item.pop("category", None)
+                        changed = True
+                return changed
+            if update_json_file(GAMES_JSON, list, update):
                 for g in self.games:
                     child_cat = g.category
                     if isinstance(child_cat, str) and child_cat == cat_to_remove:
@@ -5005,17 +5033,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             return
 
         try:
-            data = load_json_file_or_none(GAMES_JSON)
-            if data is None:
+            def update(data):
+                for item in data:
+                    if item.get("gameid") == game.gameid:
+                        item["hidden"] = not item.get("hidden", False)
+                        return item["hidden"], True
+                return False
+            result = update_json_file(GAMES_JSON, list, update)
+            if result is False:
                 return
-
-            for item in data:
-                if item.get("gameid") == game.gameid:
-                    item["hidden"] = not item.get("hidden", False)
-                    game.hidden = item["hidden"]
-                    break
-
-            save_json_file(data, GAMES_JSON)
+            game.hidden = result[0]
 
         except Exception:
             return
@@ -5033,25 +5060,27 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self, game, favorite, tags, notes, rating=None, launch_profile=None,
         save_paths=None, launch_targets=None,
     ):
-        data = load_json_file_or_none(GAMES_JSON)
-        if data is None:
+        def update(data):
+            for item in data:
+                if isinstance(item, dict) and item.get("gameid") == game.gameid:
+                    item["favorite"] = bool(favorite)
+                    item["tags"] = list(tags or [])
+                    item["notes"] = str(notes or "")
+                    item["rating"] = max(0, min(5, int(rating if rating is not None else getattr(game, "rating", 0) or 0)))
+                    if launch_profile is not None:
+                        item["launch_profile"] = str(launch_profile or "")
+                    if save_paths is not None:
+                        item["save_paths"] = list(save_paths or [])
+                    if launch_targets is not None:
+                        item["launch_targets"] = normalize_launch_targets(launch_targets)
+                    return True
             return False
-        for item in data:
-            if item.get("gameid") == game.gameid:
-                item["favorite"] = bool(favorite)
-                item["tags"] = list(tags or [])
-                item["notes"] = str(notes or "")
-                item["rating"] = max(0, min(5, int(rating if rating is not None else getattr(game, "rating", 0) or 0)))
-                if launch_profile is not None:
-                    item["launch_profile"] = str(launch_profile or "")
-                if save_paths is not None:
-                    item["save_paths"] = list(save_paths or [])
-                if launch_targets is not None:
-                    item["launch_targets"] = normalize_launch_targets(launch_targets)
-                break
-        else:
+        try:
+            saved = update_json_file(GAMES_JSON, list, update)
+        except (OSError, ValueError, TypeError):
             return False
-        save_json_file(data, GAMES_JSON)
+        if not saved:
+            return False
         game.favorite = bool(favorite)
         game.tags = list(tags or [])
         game.notes = str(notes or "")
@@ -5140,17 +5169,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not game:
             return
         preset_name = param.get_string()
-        data = load_json_file_or_none(GAMES_JSON)
-        if data is None:
-            return
-        for item in data:
-            if item.get("gameid") == game.gameid:
-                apply_performance_preset(item, preset_name)
-                for field, value in PRESETS[preset_name].items():
-                    setattr(game, field, value)
-                game.performance_preset = preset_name
-                save_json_file(data, GAMES_JSON)
-                return
+        def update(data):
+            for item in data:
+                if item.get("gameid") == game.gameid:
+                    apply_performance_preset(item, preset_name)
+                    return True
+            return False
+        if update_json_file(GAMES_JSON, list, update):
+            for field, value in PRESETS[preset_name].items():
+                setattr(game, field, value)
+            game.performance_preset = preset_name
 
     def on_context_menu_diagnostics(self, _action, _param):
         self.context_menu.popdown()
@@ -5182,13 +5210,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         def relink(path):
             apply_relink_candidate(game_data, path)
-            data = load_json_file(GAMES_JSON, [])
-            for item in data:
-                if item.get("gameid") == game.gameid:
-                    item["path"] = game_data["path"]
-                    break
             self.backup_games()
-            save_json_file(data, GAMES_JSON)
+            def update(data):
+                for item in data:
+                    if item.get("gameid") == game.gameid:
+                        item["path"] = game_data["path"]
+                        return True
+                return False
+            if not update_json_file(GAMES_JSON, list, update):
+                return
             self.load_games()
             self.notify_tray_menu_changed()
             self.open_game_diagnostics(game)
@@ -5350,40 +5380,27 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if not selected_gameid:
             return
         try:
-            data = load_json_file_or_none(GAMES_JSON)
-            if data is None:
-                return
-
-            for item in data:
-                if item.get("gameid") == selected_gameid:
-                    raw_cat = item.get("category", [])
-                    if isinstance(raw_cat, str):
-                        current_cats = [raw_cat]
-                    elif isinstance(raw_cat, list):
-                        current_cats = raw_cat.copy()
-                    else:
-                        current_cats = []
-
-                    if category_name == _("None"):
-                        current_cats = []
-                    else:
-                        if category_name in current_cats:
+            def update(data):
+                for item in data:
+                    if item.get("gameid") == selected_gameid:
+                        raw_cat = item.get("category", [])
+                        current_cats = [raw_cat] if isinstance(raw_cat, str) else list(raw_cat) if isinstance(raw_cat, list) else []
+                        if category_name == _("None"):
+                            current_cats = []
+                        elif category_name in current_cats:
                             current_cats.remove(category_name)
                         else:
                             current_cats.append(category_name)
-
-                    if not current_cats:
-                        item.pop("category", None)
-                    else:
-                        item["category"] = current_cats
-
-                    for g in self.games:
-                        if g.gameid == selected_gameid:
-                            g.category = current_cats if current_cats else None
-                            break
-                    break
-
-            save_json_file(data, GAMES_JSON)
+                        if current_cats:
+                            item["category"] = current_cats
+                        else:
+                            item.pop("category", None)
+                        return (current_cats,)
+                return False
+            result = update_json_file(GAMES_JSON, list, update)
+            if result is False:
+                return
+            game.category = result[0] or None
 
         except Exception:
             return
@@ -5488,11 +5505,10 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.record_recent_run_file(game.gameid, file_run)
 
     def record_recent_run_file(self, gameid, file_run):
-        data = load_json_file(RECENT_RUN_FILES, {})
-        files = [f for f in data.get(gameid, []) if f != file_run]
-        files.insert(0, file_run)
-        data[gameid] = files[:5]
-        save_json_file(data, RECENT_RUN_FILES)
+        def update(data):
+            files = [f for f in data.get(gameid, []) if f != file_run]
+            data[gameid] = [file_run, *files][:5]
+        update_json_file(RECENT_RUN_FILES, dict, update)
 
     def on_context_menu_run(self, action, param):
         self.context_menu.popdown()
@@ -5532,10 +5548,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         game = self.selected()
         if not game:
             return
-        data = load_json_file(RECENT_RUN_FILES, {})
-        if game.gameid in data:
+        def update(data):
+            if game.gameid not in data:
+                return False
             del data[game.gameid]
-            save_json_file(data, RECENT_RUN_FILES)
+        update_json_file(RECENT_RUN_FILES, dict, update)
 
     def on_context_show_logs(self, action, param):
         self.context_menu.popdown()
@@ -5645,7 +5662,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         new_game = Game(**game_dict)
 
         self.games.append(new_game)
-        self.save_games()
+        if not self.save_games():
+            self.games.remove(new_game)
+            return
 
         self.show_new_game(new_game)
 
@@ -5835,6 +5854,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.games.append(game)
 
         self.games = sorted(self.games, key=lambda x: self.catalog.title(x).casefold())
+        self._game_save_snapshot = {game.gameid: copy.deepcopy(game_to_save_dict(game)) for game in self.games}
         if hasattr(self, "details_page"):
             current = next((g for g in self.games if g.gameid == self.details_page.game.gameid), None)
             if current:
@@ -6651,7 +6671,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             self.update_widget_color_css()
 
             interface_options = settings_dialog.get_interface_options()
-            settings_dialog.update_config_file()
+            try:
+                settings_dialog.update_envar_file()
+                settings_dialog.update_config_file()
+            except (OSError, ValueError, TypeError) as error:
+                self.show_warning_dialog_main(self, _("Could not save settings"), str(error))
+                return False
             self.apply_interface_options(**interface_options)
             self.apply_overview_panel_width()
             self.save_interface_settings()
@@ -6659,7 +6684,6 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
             self.apply_tray_settings(settings_dialog.checkbox_system_tray.get_active(), settings_dialog.checkbox_mono_icon.get_active())
 
-            settings_dialog.update_envar_file()
             self.language = settings_dialog.combobox_language.get_active_id()
             self.startup_window_size = settings_dialog.combobox_startup_window_size.get_active_id()
 
@@ -6815,11 +6839,6 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         if gameid in self.running:
             self.stop_running_game(gameid)
-
-            self.running.pop(gameid, None)
-            self.processes.pop(gameid, None)
-            self.play_sessions.pop(gameid, None)
-            self.save_running()
             self.update_icon()
             return
 
@@ -6845,13 +6864,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
     def stop_running_game(self, gameid):
         request_game_stop(gameid)
-        kill_by_faugusid(gameid)
-
-        session = self.play_sessions.get(gameid)
-        if session:
-            elapsed = self.elapsed_seconds_since(session[0])
-            if elapsed:
-                self.update_last_played(gameid, playtime=session[1] + int(elapsed))
+        pidfds = kill_by_faugusid(gameid, retain_pidfds=True)
+        if pidfds:
+            GLib.timeout_add_seconds(3, force_terminate_pidfds, pidfds)
 
     def _launch_next_queued_game(self):
         if self.running or not self.launch_queue:
@@ -6897,17 +6912,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         GLib.idle_add(self.update_overview_panel)
 
     def update_last_played(self, gameid, playtime=None):
-        games = load_json_file(GAMES_JSON, default=[])
-
         timestamp = datetime.now().isoformat()
-        for entry in games:
-            if isinstance(entry, dict) and entry.get("gameid") == gameid:
-                entry["last_played"] = timestamp
-                if playtime is not None:
-                    entry["playtime"] = playtime
-                break
-
-        save_json_file(games, GAMES_JSON)
+        def update(games):
+            for entry in games:
+                if isinstance(entry, dict) and entry.get("gameid") == gameid:
+                    entry["last_played"] = timestamp
+                    if playtime is not None:
+                        entry["playtime"] = max(entry.get("playtime", 0) or 0, playtime)
+                    break
+        update_json_file(GAMES_JSON, list, update)
         self.notify_tray_menu_changed()
 
         for game in self.games:
@@ -6944,17 +6957,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         for gameid in list(self.running):
             self.stop_running_game(gameid)
 
-        self.running.clear()
-        self.processes.clear()
-        self.play_sessions.clear()
-        self.save_running()
         self.update_icon()
-
-        subprocess.run(r"""
-    for pid in $(ls -l /proc/*/exe 2>/dev/null | grep -E 'wine(64)?-preloader|wineserver|winedevice.exe' | awk -F'/' '{print $3}'); do
-        kill -9 "$pid"
-    done
-""", shell=True)
 
     def show_game_editor(self, page):
         page.return_page = self.workspace_stack.get_visible_child_name()
@@ -6995,17 +6998,17 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
     def set_game_install_directory(self, gameid, path):
         """Update only the selected game's installation root in the latest library."""
-        data = load_json_file_or_none(GAMES_JSON)
-        if not isinstance(data, list):
-            return False
-        record = next((item for item in data if isinstance(item, dict) and str(item.get("gameid")) == str(gameid)), None)
-        if record is None:
-            return False
-        record["install_directory"] = path
         try:
             self.backup_games()
-            save_json_file(data, GAMES_JSON)
-        except OSError:
+            def update(data):
+                record = next((item for item in data if isinstance(item, dict) and str(item.get("gameid")) == str(gameid)), None)
+                if record is None:
+                    return False
+                record["install_directory"] = path
+                return True
+            if not update_json_file(GAMES_JSON, list, update):
+                return False
+        except (OSError, ValueError, TypeError):
             return False
         for game in self.games:
             if str(game.gameid) == str(gameid):
@@ -7022,14 +7025,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         selected_ids = {game.gameid for game in games}
 
         def apply_changes(fields):
-            data = load_json_file_or_none(GAMES_JSON)
-            if not isinstance(data, list):
-                return False
             kwargs = {key: (UNSET if value is None else value)
                       for key, value in fields.items() if key != "replace_tags"}
-            bulk_edit_games(data, selected_ids, replace_tags=fields["replace_tags"], **kwargs)
-            self.backup_games()
-            save_json_file(data, GAMES_JSON)
+            try:
+                self.backup_games()
+                def update(data):
+                    bulk_edit_games(data, selected_ids, replace_tags=fields["replace_tags"], **kwargs)
+                update_json_file(GAMES_JSON, list, update)
+            except (OSError, ValueError, TypeError):
+                return False
             self.load_games()
             self.notify_tray_menu_changed()
             return True
@@ -7070,7 +7074,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
         def apply_import(merged_library):
             self.backup_games()
-            save_json_file(merged_library, GAMES_JSON)
+            baseline = {entry.get("gameid"): entry for entry in self.library_import_page.existing_library
+                        if isinstance(entry, dict) and entry.get("gameid")}
+            update_json_file(GAMES_JSON, list, lambda current: merge_game_edits(current, merged_library, baseline))
             self.load_games()
             self.notify_tray_menu_changed()
 
@@ -7158,10 +7164,6 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
     def stop_session_from_center(self, gameid):
         """Stop one session from the explicitly opened Session Center."""
         self.stop_running_game(gameid)
-        self.running.pop(gameid, None)
-        self.processes.pop(gameid, None)
-        self.play_sessions.pop(gameid, None)
-        self.save_running()
         self.update_icon()
         self.update_overview_panel()
 
@@ -7343,42 +7345,47 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             gameid = game.gameid
             title = game.title
 
+            try:
+                validate_game_file_id(gameid)
+            except ValueError as error:
+                self.show_warning_dialog_main(self, _("Could not remove game"), str(error))
+                return
+
             if gameid in self.running:
-                request_game_stop(gameid)
+                self.show_warning_dialog_main(self, _("Game is still running"), _("Stop the game before removing it or its prefix."))
+                return
 
-                self.running.pop(gameid, None)
-                self.processes.pop(gameid, None)
-                self.save_running()
-                self.update_icon()
-
-            if remove_prefix:
-                prefix_path = expand_path(game.prefix)
-
+            staged = StagedPrefixRemoval()
+            def stage_prefix(library):
+                if not remove_prefix:
+                    return
+                current = next((item for item in library if item.get("gameid") == gameid), None)
+                if current is None or current.get("prefix", "") != game.prefix:
+                    raise ValueError("The game's prefix changed elsewhere; reload before removing it")
+                others = [item.get("prefix", "") for item in library if item.get("gameid") != gameid]
                 try:
-                    shutil.rmtree(prefix_path)
-                except PermissionError:
-                    try:
-                        os.system(f'chmod -R u+rwX "{prefix_path}"')
-                        shutil.rmtree(prefix_path)
-                    except Exception as e2:
-                        self.show_warning_dialog_main(
-                            self,
-                            _("Failed to remove prefix"),
-                            str(e2)
-                        )
+                    target = validate_prefix_removal(game.prefix, ConfigManager().config.get("default-prefix", ""), others)
                 except FileNotFoundError:
-                    pass
-
-            self.remove_shortcut(game, "both")
-            self.remove_steam_shortcut(title)
-            self.remove_cover_icon(game)
-
-            addapp_bat_path = expand_path(game.addapp_bat)
-            if os.path.exists(addapp_bat_path):
-                os.remove(addapp_bat_path)
+                    return
+                staged.stage(target)
 
             self._deleted_gameid = gameid
-            self.save_games()
+            if not self.save_games(before_commit=stage_prefix):
+                try:
+                    staged.rollback()
+                except OSError as error:
+                    self.show_warning_dialog_main(self, _("Could not restore the prefix"),
+                                                  f"{error}\n{staged.directory}")
+                return
+
+            try:
+                staged.commit()
+            except OSError as error:
+                self.show_warning_dialog_main(self, _("Could not finish removing the prefix"),
+                                              f"{error}\n{staged.directory}")
+            self.remove_shortcut(game, "both")
+            self.remove_steam_shortcut(gameid)
+            self.remove_cover_icon(game)
 
             deleted_child = self.find_flowbox_child_for_game(game)
             if deleted_child is not None:
@@ -7402,7 +7409,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 game.playtime = entry.get("playtime", 0)
                 game.last_played = entry.get("last_played", game.last_played)
 
-    def remove_steam_shortcut(self, title, steam_user=None):
+    def remove_steam_shortcut(self, gameid, steam_user=None):
         for path in get_all_shortcut_paths(steam_user if steam_user is not None else self.steam_user):
             if os.path.exists(path):
                 try:
@@ -7413,7 +7420,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                         continue
 
                     to_remove = [app_id for app_id, game in shortcuts["shortcuts"].items() if
-                                 isinstance(game, dict) and game.get("AppName") == title]
+                                 is_launcher_shortcut(game, gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS)]
 
                     if to_remove:
                         for app_id in to_remove:
@@ -7421,16 +7428,16 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
                         renumber_shortcuts(shortcuts)
 
-                        with open(path, 'wb') as f:
-                            vdf.binary_dump(shortcuts, f)
+                        save_steam_shortcuts(shortcuts, path)
                 except SyntaxError:
                     pass
 
     def remove_latest_and_order(self, gameid):
-        custom_order_data = load_json_file(CUSTOM_ORDER, default={})
-        if gameid in custom_order_data:
-            del custom_order_data[gameid]
-            save_json_file(custom_order_data, CUSTOM_ORDER)
+        def update(data):
+            if gameid not in data:
+                return False
+            del data[gameid]
+        update_json_file(CUSTOM_ORDER, dict, update)
 
         self.notify_tray_menu_changed()
 
@@ -7471,7 +7478,11 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     return True
 
             path = add_game_dialog.entry_path.get_text()
-            add_game_dialog.launch_arguments_editor.save_presets()
+            try:
+                add_game_dialog.launch_arguments_editor.save_presets()
+            except (OSError, ValueError, TypeError) as error:
+                self.show_warning_dialog_main(add_game_dialog, _("Could not save presets"), str(error))
+                return True
             launch_arguments = add_game_dialog.launch_arguments
             game_arguments = add_game_dialog.entry_game_arguments.get_text()
             runner = add_game_dialog.selected_runner()
@@ -7611,7 +7622,9 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 )
 
             self.games.append(game)
-            self.save_games()
+            if not self.save_games():
+                self.games.remove(game)
+                return True
 
             if launcher_id in ("windows", "linux", "steam"):
                 self.add_game_shortcuts(game, desktop_shortcut_state, appmenu_shortcut_state, steam_shortcut_state, icon_temp, icon_final, steam_shortcut_user_selected)
@@ -7640,7 +7653,13 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 def on_discard_confirmed(confirmed):
                     if confirmed:
                         for prefix in prefixes:
-                            shutil.rmtree(prefix, ignore_errors=True)
+                            try:
+                                records = load_json_file(GAMES_JSON, [])
+                                others = [item.get("prefix", "") for item in records if isinstance(item, dict)]
+                                target = validate_prefix_removal(prefix, ConfigManager().config.get("default-prefix", ""), others)
+                                shutil.rmtree(target)
+                            except (OSError, ValueError, TypeError) as error:
+                                self.show_warning_dialog_main(self, _("Failed to remove prefix"), str(error))
                     finish_cancel()
 
                 show_message_dialog(
@@ -7728,12 +7747,12 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.stack_main.add_child(self.box_launcher_display)
         self.stack_main.set_visible_child(self.box_launcher_display)
 
-    def monitor_process(self, processo, game, desktop_shortcut_state, appmenu_shortcut_state, steam_shortcut_state, icon_temp, icon_final, title, steam_user=None):
+    def monitor_process(self, processo, game, desktop_shortcut_state, appmenu_shortcut_state, steam_shortcut_state, icon_temp, icon_final, title, steam_user=None, installer_temp=None):
         retcode = processo.poll()
 
         if retcode is not None:
-            if os.path.exists(FAUGUS_TEMP):
-                shutil.rmtree(FAUGUS_TEMP)
+            if installer_temp:
+                shutil.rmtree(installer_temp, ignore_errors=True)
             self.launcher_banner_base_provider = None
             self.launcher_banner_fade_provider = None
             self.launcher_banner_dominant_rgb = None
@@ -7762,11 +7781,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 self.add_game_shortcuts(game, desktop_shortcut_state, appmenu_shortcut_state, steam_shortcut_state, icon_temp, icon_final, steam_user)
                 self.show_new_game(game)
             else:
-                prefix_path = expand_path(game.prefix)
-                if os.path.exists(prefix_path) and os.path.basename(prefix_path) != "default" and prefixes_count(game.prefix) == 0:
-                    shutil.rmtree(prefix_path)
                 self.remove_shortcut(game, "both")
-                self.remove_steam_shortcut(title)
+                self.remove_steam_shortcut(game.gameid)
                 self.remove_cover_icon(game)
 
                 removed_child = self.find_flowbox_child_for_game(game)
@@ -7774,6 +7790,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     self.flowbox.remove(removed_child)
                 self.games.remove(game)
 
+                self._deleted_gameid = game.gameid
                 self.save_games()
                 self.remove_latest_and_order(game.gameid)
                 self.show_warning_dialog_main(self, _("%s was not installed!") % title, "")
@@ -7805,7 +7822,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 "wargaming": "wargaming_game_center_install_na_dgp3m1ci2u7l.exe"}
 
             os.makedirs(FAUGUS_TEMP, exist_ok=True)
-            file_path = os.path.join(FAUGUS_TEMP, file_name[launcher])
+            installer_temp = tempfile.mkdtemp(prefix="launcher-install-", dir=FAUGUS_TEMP)
+            file_path = os.path.join(installer_temp, file_name[launcher])
 
             last_percent = {"value": -1}
 
@@ -7827,6 +7845,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     GLib.idle_add(self.bar_download.set_text, _("Download complete"))
                     GLib.idle_add(on_download_complete)
                 except Exception as e:
+                    shutil.rmtree(installer_temp, ignore_errors=True)
                     GLib.idle_add(self.show_warning_dialog_main, self, _("Error during download: %s") % e, "")
 
             def on_download_complete():
@@ -7846,10 +7865,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 elif launcher == "gog":
                     self.label_download2.set_text("")
                     import tarfile
-                    with tarfile.open(file_path, "r:gz") as tar:
-                        tar.extractall(path=FAUGUS_TEMP, filter="fully_trusted")
+                    try:
+                        with tarfile.open(file_path, "r:gz") as tar:
+                            tar.extractall(path=installer_temp, filter="data")
+                    except (OSError, tarfile.TarError) as error:
+                        shutil.rmtree(installer_temp, ignore_errors=True)
+                        self.show_warning_dialog_main(self, _("Error during download: %s") % error, "")
+                        return False
 
-                    installer_path = os.path.join(FAUGUS_TEMP, "gog", "GalaxySetup.exe")
+                    installer_path = os.path.join(installer_temp, "gog", "GalaxySetup.exe")
                     command = f"LOG_DIR='{title_formatted}' WINEPREFIX='{prefix}' {UMU_RUN} '{installer_path}' /VERYSILENT /NORESTART /SUPPRESSMSGBOXES"
                 elif launcher == "rockstar":
                     self.label_download.set_text(_("Please don't change the installation path."))
@@ -7868,7 +7892,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 self.bar_download.set_visible(False)
                 self.label_download2.set_visible(True)
                 processo = subprocess.Popen([sys.executable, "-m", "faugus.runner", command], env=subprocess_env())
-                GLib.timeout_add(100, self.monitor_process, processo, game, desktop_shortcut_state, appmenu_shortcut_state, steam_shortcut_state, icon_temp, icon_final, title, steam_user)
+                GLib.timeout_add(100, self.monitor_process, processo, game, desktop_shortcut_state, appmenu_shortcut_state, steam_shortcut_state, icon_temp, icon_final, title, steam_user, installer_temp)
 
             run_in_background(start_download)
 
@@ -7876,11 +7900,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         if response_id == Gtk.ResponseType.OK:
             if not edit_game_dialog.validate_fields(entry="path+prefix") or not edit_game_dialog.validate_lossless():
                 return True
+            try:
+                edit_game_dialog.launch_arguments_editor.save_presets()
+            except (OSError, ValueError, TypeError) as error:
+                self.show_warning_dialog_main(edit_game_dialog, _("Could not save presets"), str(error))
+                return True
             edit_game_dialog.lossless_panel.save_location()
             game.title = edit_game_dialog.entry_title.get_text()
             game.path = edit_game_dialog.entry_path.get_text()
             game.prefix = os.path.normpath(edit_game_dialog.entry_prefix.get_text())
-            edit_game_dialog.launch_arguments_editor.save_presets()
             game.launch_arguments = edit_game_dialog.launch_arguments
             game.pre_launch = edit_game_dialog.pre_launch
             game.post_launch = edit_game_dialog.post_launch
@@ -7946,7 +7974,8 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
             if game.addapp_enabled:
                 write_addapp_bat(game.addapp_bat, game.path, game.addapp, game.addapp_delay, game.addapp_first, game.game_arguments)
 
-            self.save_games()
+            if not self.save_games():
+                return
 
             edited_child = self.find_flowbox_child_for_game(game)
             if edited_child is not None:
@@ -8009,6 +8038,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         self.add_steam_shortcut(game, steam_shortcut_state, icon_temp, icon_final, steam_user)
 
     def add_shortcut(self, game, shortcut_state, shortcut, icon_temp, icon_final):
+        validate_game_file_id(game.gameid)
         if os.path.isfile(os.path.expanduser(icon_temp)):
             os.rename(os.path.expanduser(icon_temp), icon_final)
 
@@ -8030,9 +8060,15 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         os.makedirs(DESKTOP_DIR, exist_ok=True)
 
         shortcut_path = f"{DESKTOP_DIR}/{game.gameid}.desktop" if shortcut == 'desktop' else appmenu_shortcut_path(game.gameid)
-        with open(shortcut_path, 'w') as shortcut_file:
-            shortcut_file.write(desktop_file_content)
-        os.chmod(shortcut_path, 0o755)
+        if os.path.lexists(shortcut_path) and not owned_desktop_shortcut(shortcut_path, game.gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS):
+            self.show_warning_dialog_main(self, _("Could not create shortcut"),
+                                          _("A different shortcut already exists at %s") % shortcut_path)
+            return
+        try:
+            atomic_write(shortcut_path, lambda output: output.write(desktop_file_content))
+            os.chmod(shortcut_path, 0o755)
+        except OSError as error:
+            self.show_warning_dialog_main(self, _("Could not create shortcut"), str(error))
 
     def add_steam_shortcut(self, game, steam_shortcut_state, icon_temp, icon_final, steam_user=None):
         steam_user = steam_user if steam_user is not None else self.steam_user
@@ -8046,7 +8082,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
 
                 existing_app_id = None
                 for app_id, game_info in shortcuts["shortcuts"].items():
-                    if isinstance(game_info, dict) and game_info.get("AppName") == title:
+                    if is_launcher_shortcut(game_info, game.gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS):
                         existing_app_id = app_id
                         break
 
@@ -8115,20 +8151,18 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 try:
                     with open(path, 'rb') as f:
                         return normalize_shortcuts(vdf.binary_load(f))
-                except SyntaxError:
-                    return {"shortcuts": {}}
+                except SyntaxError as error:
+                    raise ValueError(f"Cannot read Steam shortcuts: {path}") from error
             return {"shortcuts": {}}
 
         def save_shortcuts(shortcuts, path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, 'wb') as f:
-                vdf.binary_dump(shortcuts, f)
+            save_steam_shortcuts(shortcuts, path)
 
         if os.path.isfile(os.path.expanduser(icon_temp)):
             os.rename(os.path.expanduser(icon_temp), icon_final)
 
         if not steam_shortcut_state:
-            self.remove_steam_shortcut(game.title, steam_user)
+            self.remove_steam_shortcut(game.gameid, steam_user)
             return
 
         new_icon_path = f"{ICONS_DIR}/{game.gameid}.png"
@@ -8140,18 +8174,20 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
         add_game_to_steam(game.title, game_directory, new_icon_path)
 
     def remove_cover_icon(self, game):
+        validate_game_file_id(game.gameid)
         for directory in (COVERS_DIR, ICONS_DIR, BANNERS_DIR):
             file_path = f"{directory}/{game.gameid}.png"
             if os.path.exists(file_path):
                 os.remove(file_path)
 
     def remove_shortcut(self, game, shortcut):
+        validate_game_file_id(game.gameid)
         applications_shortcut_path = appmenu_shortcut_path(game.gameid)
         desktop_shortcut_path = f"{DESKTOP_DIR}/{game.gameid}.desktop"
 
-        if shortcut in ("appmenu", "both") and os.path.exists(applications_shortcut_path):
+        if shortcut in ("appmenu", "both") and owned_desktop_shortcut(applications_shortcut_path, game.gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS):
             os.remove(applications_shortcut_path)
-        if shortcut in ("desktop", "both") and os.path.exists(desktop_shortcut_path):
+        if shortcut in ("desktop", "both") and owned_desktop_shortcut(desktop_shortcut_path, game.gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS):
             os.remove(desktop_shortcut_path)
 
     def apply_show_hidden_change(self):
@@ -8163,6 +8199,7 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                 if game_data.get("hidden") and game_data.get("gameid") not in existing_ids:
                     game = Game(**prepare_game_kwargs(game_data))
                     self.games.append(game)
+                    self._game_save_snapshot[game.gameid] = copy.deepcopy(game_to_save_dict(game))
                     self.add_item_list(game)
 
             self.flowbox.invalidate_sort()
@@ -8173,32 +8210,26 @@ class Main(Gtk.ApplicationWindow, HiDpiMixin):
                     self.flowbox.remove(child)
                 self.games.remove(game)
 
-    def save_games(self):
-        all_games_data = load_json_file_or_none(GAMES_JSON)
-        if all_games_data is None:
-            return
-
+    def save_games(self, before_commit=None):
         deleted_id = getattr(self, "_deleted_gameid", None)
-        visible_ids = {game.gameid for game in self.games}
-
-        hidden_games_data = [
-            game_data for game_data in all_games_data
-            if game_data.get("hidden", False)
-            and game_data.get("gameid") not in visible_ids
-            and game_data.get("gameid") != deleted_id
-        ]
-
-        new_games_data = [
-            game_to_save_dict(game) for game in self.games
-            if game.gameid != deleted_id
-        ] + hidden_games_data
-
+        edited = [game_to_save_dict(game) for game in self.games if game.gameid != deleted_id]
+        baseline = getattr(self, "_game_save_snapshot", {})
+        try:
+            self.backup_games()
+            def merge(current):
+                if before_commit is not None:
+                    before_commit(current)
+                merge_game_edits(current, edited, baseline, deleted_id)
+            update_json_file(GAMES_JSON, list, merge)
+        except (OSError, ValueError, TypeError) as error:
+            if hasattr(self, "_deleted_gameid"):
+                del self._deleted_gameid
+            self.show_warning_dialog_main(self, _("Could not save the game library"), str(error))
+            return False
+        self._game_save_snapshot = {game["gameid"]: copy.deepcopy(game) for game in edited}
         if hasattr(self, "_deleted_gameid"):
             del self._deleted_gameid
-
-        self.backup_games()
-
-        save_json_file(new_games_data, GAMES_JSON)
+        return True
 
     def backup_games(self):
         if os.path.isfile(GAMES_JSON):
@@ -8506,7 +8537,7 @@ class SettingsContent:
         self.combobox_grid_orientation.connect("changed", on_grid_orientation_changed)
 
         self.checkbox_steamgriddb = Gtk.CheckButton(label=_("SteamGridDB"))
-        self.checkbox_steamgriddb.set_tooltip_text(_("Automatically fetches game icons, covers, and banners from SteamGridDB"))
+        self.checkbox_steamgriddb.set_tooltip_text(_("Sends game titles to SteamGridDB to fetch icons, covers, and banners"))
         self.checkbox_steamgriddb.connect("toggled", self.on_checkbox_steamgriddb_toggled)
 
         self.entry_steamgriddb_key = Gtk.Entry()
@@ -9436,7 +9467,8 @@ class SettingsContent:
 
     def update_envar_file(self):
         values = [row[0] for row in self.liststore if row[0].strip() != ""]
-        save_json_file(values, ENVAR_DIR)
+        update_json_file(ENVAR_DIR, list, lambda current: replace_list_if_unchanged(current, self._envar_snapshot, values, "Environment variables"))
+        self._envar_snapshot = values
 
     def on_button_proton_manager_clicked(self, widget):
         if isinstance(self, SettingsPage):
@@ -9497,8 +9529,12 @@ class SettingsContent:
                     mark_invalid_widget(self.entry_default_prefix)
                     return
                 apply_interface_customization(self.interface_theme, self.accent_color, self.parent.theme_engine)
-                self.update_envar_file()
-                self.update_config_file()
+                try:
+                    self.update_envar_file()
+                    self.update_config_file()
+                except (OSError, ValueError, TypeError) as error:
+                    show_message_dialog(_("Could not save settings"), str(error), parent=self.dialog_parent())
+                    return
                 self.parent.manage_autostart_file(self.checkbox_autostart.get_active(), self.checkbox_minimized_startup.get_active())
                 if self.parent.apply_tray_settings(self.checkbox_system_tray.get_active(), self.checkbox_mono_icon.get_active()):
                     return
@@ -9875,7 +9911,11 @@ class SettingsContent:
     def load_liststore_from_file(self, filename=ENVAR_DIR):
         self.liststore.clear()
 
-        lines = [line.strip() for line in load_json_file(filename, default=[]) if line.strip()]
+        stored = load_json_file(filename, default=[])
+        if not all(isinstance(line, str) for line in stored):
+            raise ValueError("Environment variables contain an invalid entry")
+        self._envar_snapshot = stored[:]
+        lines = [line.strip() for line in stored if line.strip()]
 
         for line in lines:
             self.liststore.append([line])
@@ -11188,6 +11228,11 @@ class GameEditorContent(HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddA
         banner_path_temp = self.banner_path_temp
         steamgriddb_enabled = self.steamgriddb_enabled
 
+        # Automatic title searches are allowed only after the user enables
+        # SteamGridDB. Do not fall back to an unrelated third-party service.
+        if not steamgriddb_enabled:
+            return
+
         game_name = self.entry_title.get_text().strip()
         if not game_name:
             return
@@ -11256,20 +11301,6 @@ class GameEditorContent(HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddA
                         os.remove(banner_path_temp)
                         idle_add_while_open(closed_event, self.refresh_banner_preview)
                     return
-
-                if not fetch_cover:
-                    return
-
-                api_url = f"https://steamgrid.usebottles.com/api/search/{game_name}"
-                try:
-                    response = requests.get(api_url, timeout=15)
-                    response.raise_for_status()
-                    image_url = response.text.strip('"')
-                    content = verified_content(requests.get(image_url, timeout=15))
-                    idle_add_while_open(closed_event, self.apply_downloaded_artwork, "cover", content)
-
-                except requests.RequestException as e:
-                    print(f"Error fetching the cover: {e}")
 
             finally:
                 if fetch_icon:
@@ -11618,9 +11649,11 @@ class GameEditorContent(HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddA
                 cmd = (sys.executable, "-m", "faugus.runner", command)
 
                 def run_command():
+                    was_present = os.path.lexists(prefix)
                     process = subprocess.Popen(cmd, cwd=cwd, env=subprocess_env())
                     process.wait()
-                    GLib.idle_add(self.record_created_prefix, prefix)
+                    if not was_present:
+                        GLib.idle_add(self.record_created_prefix, prefix)
 
                 run_in_background(run_command)
 
@@ -11668,9 +11701,11 @@ class GameEditorContent(HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddA
                 existing_shortcuts = list_prefix_shortcuts(prefix)
 
                 def run_command():
+                    was_present = os.path.lexists(prefix)
                     process = subprocess.Popen(cmd, cwd=cwd, env=subprocess_env())
                     process.wait()
-                    GLib.idle_add(self.record_created_prefix, prefix)
+                    if not was_present:
+                        GLib.idle_add(self.record_created_prefix, prefix)
 
                     detected_path = None
                     for attempt in range(10):
@@ -11829,9 +11864,11 @@ class GameEditorContent(HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddA
         print(command)
 
         def run_command():
+            was_present = os.path.lexists(prefix)
             process = subprocess.Popen([sys.executable, "-m", "faugus.runner", command], env=subprocess_env())
             process.wait()
-            GLib.idle_add(self.record_created_prefix, prefix)
+            if not was_present:
+                GLib.idle_add(self.record_created_prefix, prefix)
             GLib.idle_add(self.set_sensitive, True)
 
         run_in_background(run_command)
@@ -11867,9 +11904,11 @@ class GameEditorContent(HiDpiMixin, HookEntriesMixin, LaunchArgumentsMixin, AddA
         print(command)
 
         def run_command():
+            was_present = os.path.lexists(prefix)
             process = subprocess.Popen([sys.executable, "-m", "faugus.runner", command, "winetricks"], env=subprocess_env())
             process.wait()
-            GLib.idle_add(self.record_created_prefix, prefix)
+            if not was_present:
+                GLib.idle_add(self.record_created_prefix, prefix)
             GLib.idle_add(self.set_sensitive, True)
 
         run_in_background(run_command)

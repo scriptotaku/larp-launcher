@@ -92,6 +92,7 @@ def imported_game_to_entry(game: ImportedGame, prefix_root=None, game_id=None):
         "gpu": "",
         "source": game.source,
         "source_id": game.source_id,
+        "source_title": game.title,
         "source_fingerprint": game.fingerprint(),
         "launch_uri": game.launch_uri,
         "install_directory": game.working_directory if game.source in ("steam", "heroic") else "",
@@ -123,10 +124,9 @@ def merge_selected_imports(existing_library, candidates, prefix_root=None):
                 prefix_root=prefix_root,
                 game_id=current.get("gameid") or _game_id(candidate.game),
             )
-            for field in (
-                "title", "path", "prefix", "game_arguments", "runner", "cover", "icon",
-                "source_fingerprint", "launch_uri",
-            ):
+            # Launch configuration and artwork may have been customized after
+            # import. Refresh source metadata without changing user choices.
+            for field in ("source_title", "source_fingerprint", "launch_uri"):
                 current[field] = refreshed[field]
             continue
 

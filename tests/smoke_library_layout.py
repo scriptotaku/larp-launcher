@@ -24,8 +24,16 @@ def main():
         "system-tray": "False", "interface-mode": "Covers",
         "background-mode": "default", "banner-enabled": "False",
         "startup-window-size": "None", "accent-mode": "launcher",
+        "default-prefix": str(root / "prefixes"),
     }
     (root / "config/faugus-launcher/config.json").write_text(json.dumps(config))
+    # Import-time migrations inspect desktop/Steam shortcuts. They are covered
+    # separately with fixtures and must not inspect or change the real desktop.
+    from faugus import path_manager, migration
+    path_manager.PathManager.user_home = staticmethod(lambda *parts: str(root.joinpath(*parts)))
+    path_manager.DESKTOP_DIR = str(root / "desktop")
+    path_manager.PREFIXES_DIR = str(root / "prefixes")
+    migration.fix_legacy_shortcut_icons = lambda: None
     from faugus import launcher as launcher
     from gi.repository import GLib, Gtk
     launcher.Main.maybe_show_setup_wizard = lambda self: False
@@ -193,6 +201,17 @@ def main():
 
     def sessions_navigation():
         w = app.window
+        old_stop = w.stop_running_game
+        stopped_ids = []
+        try:
+            w.running["owned-session"] = 12345
+            w.stop_running_game = lambda gameid: stopped_ids.append(gameid)
+            w.on_button_kill_clicked(None)
+            assert stopped_ids == ["owned-session"]
+            assert w.running["owned-session"] == 12345, "Keep tracking until the runner confirms exit"
+        finally:
+            w.stop_running_game = old_stop
+            w.running.pop("owned-session", None)
         before = len([x for x in Gtk.Window.get_toplevels() if x.get_visible()])
         w.entry_search.set_text("Test 000")
         w.sidebar_buttons["Sessions"].emit("clicked")
@@ -1025,6 +1044,16 @@ def main():
         w.on_button_add_clicked(None)
         editor = w.workspace_stack.get_child_by_name("game-editor")
         assert editor is not None
+        editor.entry_title.set_text("Private fixture title")
+        editor.steamgriddb_enabled = False
+        old_background = launcher.run_in_background
+        scheduled = []
+        try:
+            launcher.run_in_background = lambda *args, **kwargs: scheduled.append(args)
+            editor.get_artwork()
+            assert not scheduled, "Artwork lookup must not send titles when the service is disabled"
+        finally:
+            launcher.run_in_background = old_background
         editor.get_artwork = lambda: None
         assert not editor.validate_fields("path+prefix")
         assert editor.validation_message.get_visible()
@@ -1032,6 +1061,7 @@ def main():
         editor.entry_path.set_text("/usr/bin/true")
         editor.entry_prefix.set_text("/tmp/fixture-prefix")
         editor.grid_steam_title.set_visible(True)
+        editor.combobox_steam_title.set_sensitive(True)
         editor.combobox_steam_title.set_active(-1)
         assert not editor.validate_fields("path+prefix"), "Steam games require a selected title"
         assert editor.validation_message.get_visible()

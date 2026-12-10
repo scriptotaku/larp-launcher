@@ -9,6 +9,7 @@ import shutil
 import threading
 import time
 import warnings
+from pathlib import Path
 
 from faugus.proton_downloader import (
     CONFIGS, StreamProgress, select_asset, get_tar_mode, ensure_latest,
@@ -23,6 +24,7 @@ from gi.repository import Gtk, GLib
 from faugus.language_config import *
 from faugus.core import github_api_headers
 from faugus.runner_health import runner_sort_key, summarize_runners
+from faugus.runner_install import remove_runner
 from faugus.utils import widget_children, hide_dialog_action_area, run_in_background, idle_add_while_open, IdComboBox, apply_titlebar_preference, get_effective_accent_rgb, show_message_dialog
 from faugus.ui_design import apply_control_help
 from faugus.window_utils import utility_header
@@ -396,8 +398,8 @@ class ProtonManagerContent:
     def on_installed_remove_clicked(self, button, grid, path):
         def remove():
             try:
-                shutil.rmtree(path)
-            except OSError as error:
+                remove_runner(path, COMPATIBILITY_DIRS)
+            except (OSError, ValueError) as error:
                 self.show_error(self.tab_switcher.get_active_id(), error, _("Could not remove runner"), "remove")
                 return
             _column, row, _width, _height = grid.query_child(button)
@@ -451,8 +453,8 @@ class ProtonManagerContent:
         if proton_dir.exists():
             def remove():
                 try:
-                    shutil.rmtree(proton_dir)
-                except OSError as error:
+                    remove_runner(proton_dir, COMPATIBILITY_DIRS)
+                except (OSError, ValueError) as error:
                     self.show_error(kind, error, _("Could not remove runner"), "remove")
                 else:
                     self.set_button_label(button, _("Download"))
@@ -497,6 +499,9 @@ class ProtonManagerContent:
 
     def get_installed_path(self, tag_name, variant):
         display_name = variant["tag_to_display"](tag_name)
+        if any(not name or name in (".", "..") or Path(name).name != name
+               for name in (tag_name, display_name)):
+            raise ValueError("Invalid runner release name")
 
         for compat_dir in COMPATIBILITY_DIRS:
             try:
@@ -574,11 +579,12 @@ class ProtonManagerContent:
                 release["tag_name"],
                 widget,
                 variant,
+                expected_digest=selected_asset.get("digest"),
             )
         else:
             print(release['tag_name'])
 
-    def download_and_extract(self, url, filename, tag_name, button, variant):
+    def download_and_extract(self, url, filename, tag_name, button, variant, expected_digest=None):
         closed_event = self.closed_event
         cancel_event = threading.Event()
         button.download_cancel_event = cancel_event
@@ -597,8 +603,15 @@ class ProtonManagerContent:
             key = self.tab_switcher.get_active_id()
 
         def worker():
+            response = None
             try:
+                from faugus.runner_install import install_runner_stream
                 COMPATIBILITY_DIR.mkdir(parents=True, exist_ok=True)
+
+                name = variant["tag_to_display"](tag_name)
+                if not name or name in (".", "..") or Path(name).name != name:
+                    raise ValueError("Invalid runner release name")
+                destination = COMPATIBILITY_DIR / name
 
                 response = requests.get(url, stream=True, timeout=30)
                 response.raise_for_status()
@@ -616,20 +629,26 @@ class ProtonManagerContent:
 
                 stream = StreamProgress(response.raw, total_size, _progress)
 
-                with tarfile.open(fileobj=stream, mode=get_tar_mode(filename)) as tar:
-                    tar.extractall(path=COMPATIBILITY_DIR, filter="fully_trusted")
+                install_runner_stream(destination, stream, get_tar_mode(filename),
+                                      cancelled=lambda: cancel_event.is_set() or closed_event.is_set(),
+                                      expected_digest=expected_digest, expected_size=total_size or None)
 
                 idle_add_while_open(closed_event, finish, _("Remove"))
 
-            except _DownloadCancelled:
+            except (_DownloadCancelled, InterruptedError):
                 version_path = self.get_installed_path(tag_name, variant)
-                if version_path.exists():
-                    shutil.rmtree(version_path, ignore_errors=True)
-                idle_add_while_open(closed_event, finish, _("Download"))
+                idle_add_while_open(closed_event, finish, _("Remove") if version_path.exists() else _("Download"))
 
             except Exception as error:
                 idle_add_while_open(closed_event, self.show_error, key, error, _("Download failed"), "download")
-                idle_add_while_open(closed_event, finish, _("Download"))
+                try:
+                    exists = self.get_installed_path(tag_name, variant).exists()
+                except ValueError:
+                    exists = False
+                idle_add_while_open(closed_event, finish, _("Remove") if exists else _("Download"))
+            finally:
+                if response is not None:
+                    response.close()
 
         run_in_background(worker)
 
@@ -639,8 +658,8 @@ class ProtonManagerContent:
         if version_path.exists():
             def remove():
                 try:
-                    shutil.rmtree(version_path)
-                except OSError as error:
+                    remove_runner(version_path, COMPATIBILITY_DIRS)
+                except (OSError, ValueError) as error:
                     self.show_error(self.tab_switcher.get_active_id(), error, _("Could not remove runner"), "remove")
                 else:
                     self.set_button_label(widget, _("Download"))

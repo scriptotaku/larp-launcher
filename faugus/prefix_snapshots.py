@@ -9,8 +9,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import io
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
+import shutil
 import tarfile
+import tempfile
 
 
 FORMAT = "faugus-prefix-snapshot"
@@ -42,16 +45,20 @@ def create_snapshot(prefix, destination, *, label=""):
         "created_at": datetime.now(timezone.utc).isoformat(),
         "prefix_name": prefix.name,
     }
-    temporary = destination.with_suffix(destination.suffix + ".tmp")
+    fd, temporary_name = tempfile.mkstemp(prefix=".larp-snapshot-", suffix=".tmp", dir=destination.parent)
+    temporary = Path(temporary_name)
     try:
-        with tarfile.open(temporary, "w:gz") as archive:
-            archive.add(prefix, arcname="prefix", recursive=True)
-            payload = json.dumps(manifest, indent=2).encode("utf-8")
-            info = tarfile.TarInfo("snapshot.json")
-            info.size = len(payload)
-            archive.addfile(info, io.BytesIO(payload))
+        with os.fdopen(fd, "wb") as output:
+            with tarfile.open(fileobj=output, mode="w:gz") as archive:
+                archive.add(prefix, arcname="prefix", recursive=True)
+                payload = json.dumps(manifest, indent=2).encode("utf-8")
+                info = tarfile.TarInfo("snapshot.json")
+                info.size = len(payload)
+                archive.addfile(info, io.BytesIO(payload))
+            output.flush()
+            os.fsync(output.fileno())
         temporary.replace(destination)
-    except Exception:
+    except BaseException:
         temporary.unlink(missing_ok=True)
         raise
     return destination
@@ -78,16 +85,56 @@ def extract_snapshot(path, destination):
 
     metadata = inspect_snapshot(path)
     destination = Path(destination).expanduser()
-    if destination.exists() and any(destination.iterdir()):
+    if destination.is_symlink() or (destination.exists() and (not destination.is_dir() or any(destination.iterdir()))):
         raise ValueError("Snapshot destination must be empty.")
-    destination.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(path, "r:gz") as archive:
-        for member in archive.getmembers():
-            if member.name == "snapshot.json":
-                continue
-            if not _safe_member(member.name) or member.issym() or member.islnk():
-                raise ValueError("Snapshot contains an unsafe link.")
-            # Link members are rejected above; with normalized safe names this
-            # remains compatible with Python versions before tarfile filters.
-            archive.extract(member, destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=".larp-snapshot-restore-", dir=destination.parent))
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            members = archive.getmembers()
+            total = 0
+            paths = {}
+            links = []
+            regular = []
+            for member in members:
+                total += member.size
+                name = PurePosixPath(member.name)
+                if (len(members) > 500000 or total > 40 * 1024**3 or not _safe_member(member.name)
+                        or "\\" in member.name or name in paths
+                        or (member.name != "snapshot.json" and name.parts[:1] != ("prefix",))):
+                    raise ValueError("Snapshot contains an unsafe or unsupported member.")
+                paths[name] = member
+                if member.name == "snapshot.json":
+                    if not member.isfile():
+                        raise ValueError("Snapshot metadata must be a regular file.")
+                elif member.issym():
+                    if not member.linkname or "\x00" in member.linkname:
+                        raise ValueError("Snapshot contains an invalid link.")
+                    links.append((name, member))
+                elif member.isfile() or member.isdir() or member.islnk():
+                    regular.append(member)
+                else:
+                    raise ValueError("Snapshot contains an unsafe or unsupported member.")
+            link_paths = {name for name, _ in links}
+            for name, member in paths.items():
+                if any(parent in link_paths for parent in name.parents):
+                    raise ValueError("Snapshot contains a file beneath a symbolic link.")
+                if member.islnk():
+                    target = PurePosixPath(member.linkname)
+                    if not _safe_member(member.linkname) or target not in paths or not paths[target].isfile():
+                        raise ValueError("Snapshot contains an invalid hard link.")
+            for member in regular:
+                archive.extract(member, stage, filter="data")
+            for name, member in links:
+                target = stage.joinpath(*name.parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(member.linkname, target)
+        if destination.is_symlink():
+            raise ValueError("Snapshot destination must be empty.")
+        if destination.exists():
+            destination.rmdir()  # Fails safely if another process populated it.
+        os.replace(stage, destination)
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
     return metadata

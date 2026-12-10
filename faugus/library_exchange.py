@@ -15,7 +15,7 @@ from faugus.utils import GAME_FIELDS, prepare_game_kwargs
 FORMAT = "faugus-game-definition"
 VERSION = 1
 _RUNTIME_FIELDS = {"playtime", "last_played"}
-_USER_FIELDS = {"playtime", "last_played", "hidden", "favorite", "tags", "notes", "rating"}
+_REFRESHABLE_FIELDS = {"source", "source_id", "source_fingerprint", "launch_uri"}
 
 
 def _mapping(game):
@@ -97,7 +97,7 @@ def merge_game_definition(existing_library, imported_game):
     if match_index is not None:
         current = result[match_index]
         for field, value in imported_game.items():
-            if field not in _USER_FIELDS:
+            if field in _REFRESHABLE_FIELDS:
                 current[field] = value
         return result, False
 

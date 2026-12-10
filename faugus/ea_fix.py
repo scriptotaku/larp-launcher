@@ -1,30 +1,40 @@
 import os
 import re
 import shutil
+import tempfile
 import vdf
 
 from faugus.path_manager import *
-from faugus.steam_setup import get_all_shortcut_paths, normalize_shortcuts
-from faugus.core import load_json_file, save_json_file, expand_path
+from faugus.steam_setup import get_all_shortcut_paths, normalize_shortcuts, is_launcher_shortcut, save_steam_shortcuts
+from faugus.core import load_json_file, update_json_file, expand_path
+from faugus.deletion_safety import owned_desktop_shortcut, validate_game_file_id
 
 
-def update_desktop_path(shortcut_path, new_dir_path):
+def update_desktop_path(shortcut_path, new_dir_path, gameid):
     try:
+        if not owned_desktop_shortcut(shortcut_path, gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS):
+            return
         with open(shortcut_path, 'r', encoding='utf-8') as f:
             lines = f.readlines()
 
-        with open(shortcut_path, 'w', encoding='utf-8') as f:
-            for line in lines:
-                if line.startswith("Path="):
-                    f.write(f"Path={new_dir_path}\n")
-                else:
-                    f.write(line)
+        fd, temporary = tempfile.mkstemp(prefix=".larp-shortcut-", dir=os.path.dirname(shortcut_path))
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                os.fchmod(f.fileno(), os.stat(shortcut_path).st_mode & 0o777)
+                for line in lines:
+                    f.write(f"Path={new_dir_path}\n" if line.startswith("Path=") else line)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temporary, shortcut_path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
         print(f"Shortcut successfully updated: {shortcut_path}")
     except Exception as e:
         print(f"Error updating shortcut {shortcut_path}: {e}")
 
 
-def update_steam_shortcut(game_title, new_start_dir, new_exe):
+def update_steam_shortcut(gameid, new_start_dir):
     for shortcut_path in get_all_shortcut_paths():
         if not os.path.exists(shortcut_path):
             continue
@@ -38,18 +48,13 @@ def update_steam_shortcut(game_title, new_start_dir, new_exe):
         changed = False
         if "shortcuts" in shortcuts:
             for game_info in shortcuts["shortcuts"].values():
-                if isinstance(game_info, dict) and game_info.get("AppName") == game_title:
+                if is_launcher_shortcut(game_info, gameid, LAUNCHER_PATH, LAUNCHER_MODULE_ARGS):
                     game_info["StartDir"] = new_start_dir
-
-                    if "EALauncher.exe" in game_info.get("Exe", ""):
-                        game_info["Exe"] = f'"{new_exe}"'
-
                     changed = True
 
         if changed:
-            with open(shortcut_path, 'wb') as f:
-                vdf.binary_dump(shortcuts, f)
-            print(f"Steam shortcut updated for: {game_title}")
+            save_steam_shortcuts(shortcuts, shortcut_path)
+            print(f"Steam shortcut updated for: {gameid}")
 
 
 def update_ea_path(prefix):
@@ -83,42 +88,34 @@ def update_ea_path(prefix):
                     print(f"Copying files to base EA Desktop directory: {target_ea_desktop}")
                     shutil.copytree(inner_ea_desktop, target_ea_desktop, dirs_exist_ok=True)
 
-                    for _, v_folder in versions:
-                        version_dir_to_remove = os.path.join(ea_base_dir, v_folder)
-                        try:
-                            print(f"Removing version directory: {version_dir_to_remove}")
-                            shutil.rmtree(version_dir_to_remove)
-                        except Exception as e:
-                            print(f"Error removing directory {version_dir_to_remove}: {e}")
-
         except Exception as e:
             print(f"Error processing EA directories: {e}")
+            return new_path
 
-    games = load_json_file(GAMES_JSON, [])
+    if not os.path.isfile(new_path):
+        return new_path
 
-    changed = False
+    def update(games):
+        changed = []
+        for game in games:
+            game_prefix = game.get("prefix")
+            if (game.get("gameid") == "ea-app" and isinstance(game_prefix, str)
+                    and os.path.realpath(expand_path(game_prefix)) == os.path.realpath(prefix)
+                    and "EALauncher.exe" in game.get("path", "")):
+                game["path"] = new_path
+                changed.append((game.get("gameid") or game.get("id"), game.get("title") or game.get("name") or "EA App"))
+        return changed if changed else False
 
-    for game in games:
-        if "EALauncher.exe" in game.get("path", ""):
-            game["path"] = new_path
-            changed = True
-
-            gameid = game.get("gameid") or game.get("id")
-            game_title = game.get("title") or game.get("name") or "EA App"
-
-            if gameid:
-                applications_shortcut_path = appmenu_shortcut_path(gameid)
-                desktop_shortcut_path = f"{DESKTOP_DIR}/{gameid}.desktop"
-
-                if os.path.exists(applications_shortcut_path):
-                    update_desktop_path(applications_shortcut_path, target_ea_desktop)
-
-                if os.path.exists(desktop_shortcut_path):
-                    update_desktop_path(desktop_shortcut_path, target_ea_desktop)
-
-            update_steam_shortcut(game_title, target_ea_desktop, new_path)
-
-    if changed:
-        save_json_file(games, GAMES_JSON)
+    for gameid, game_title in update_json_file(GAMES_JSON, list, update) or []:
+        if gameid:
+            validate_game_file_id(gameid)
+            applications_shortcut_path = appmenu_shortcut_path(gameid)
+            desktop_shortcut_path = f"{DESKTOP_DIR}/{gameid}.desktop"
+            if os.path.exists(applications_shortcut_path):
+                update_desktop_path(applications_shortcut_path, target_ea_desktop, gameid)
+            if os.path.exists(desktop_shortcut_path):
+                update_desktop_path(desktop_shortcut_path, target_ea_desktop, gameid)
+        if gameid:
+            update_steam_shortcut(gameid, target_ea_desktop)
 
     return new_path

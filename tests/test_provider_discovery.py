@@ -1,4 +1,6 @@
 import json
+import struct
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,6 +16,28 @@ from faugus.providers import (
 
 
 class ProviderDiscoveryTests(unittest.TestCase):
+    def test_steam_classifies_valid_local_appinfo_and_ignores_corruption(self):
+        from faugus.providers.steam_appinfo import shard_index
+        from faugus.providers.classification import classify_import
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "Steam"
+            (root / "steamapps/common/Game").mkdir(parents=True)
+            (root / "steamapps/appmanifest_42.acf").write_text('"appid" "42"\n"name" "Local game"\n"installdir" "Game"\n')
+            shard = shard_index(42)
+            path = root / "appcache/appinfo" / f"appinfo_{shard:02x}.vdf"
+            path.parent.mkdir(parents=True)
+            summary = struct.pack("<IIQB", 1, 1, 0, 0) + b"\0" * 20 + struct.pack("<I", 1)
+            index = struct.pack("<4I", 42, 0, 20, len(summary)) + summary
+            header = struct.pack("<10I", 0x0756442a, 1, shard, 256, 1, len(index), 0, 0, 20, zlib.crc32(index))
+            path.write_bytes(header + struct.pack("<I", zlib.crc32(header)) + index + b"\0" * 20)
+            game = SteamProvider((root,)).discover()[0]
+            self.assertEqual(classify_import(game), ("game", True))
+            damaged = bytearray(path.read_bytes())
+            damaged[50] ^= 1
+            path.write_bytes(damaged)
+            game = SteamProvider((root,)).discover()[0]
+            self.assertEqual(classify_import(game), ("unknown", False))
+
     def test_steam_discovers_secondary_library(self):
         with TemporaryDirectory() as directory:
             root = Path(directory) / "Steam"

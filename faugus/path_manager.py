@@ -1,9 +1,11 @@
 #!/usr/bin/python3
 
 import json
+import fcntl
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 IS_FLATPAK = 'FLATPAK_ID' in os.environ or os.path.exists('/.flatpak-info')
@@ -254,10 +256,14 @@ def _migrate_legacy_item(old_path, new_path):
         return
     try:
         new.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            old.rename(new)
-        except OSError:
-            shutil.move(str(old), str(new))
+        with open(str(new) + ".lock", "a", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not old.exists() or new.exists():
+                return
+            try:
+                old.rename(new)
+            except OSError:
+                shutil.move(str(old), str(new))
     except OSError:
         pass
 
@@ -295,33 +301,36 @@ def _migrate_legacy_paths():
 
 def _parse_kv_file(path):
     data = {}
-    try:
-        with open(path, 'r', encoding='utf-8') as f:
-            for line in f.read().splitlines():
-                if '=' in line:
-                    key, value = line.split('=', 1)
-                    data[key.strip()] = value.strip().strip('"')
-    except OSError:
-        pass
+    with open(path, 'r', encoding='utf-8') as f:
+        for line in f.read().splitlines():
+            if '=' in line:
+                key, value = line.split('=', 1)
+                key = key.strip()
+                if not key:
+                    raise ValueError("Malformed legacy configuration")
+                data[key] = value.strip().strip('"')
+            elif line.strip() and not line.lstrip().startswith(("#", ";", "[")):
+                raise ValueError("Malformed legacy configuration")
     return data
 
 
 def _parse_lines_file(path):
-    try:
-        with open(path, 'r', encoding='utf-8') as f:
-            return [line.strip() for line in f if line.strip()]
-    except OSError:
-        return []
+    with open(path, 'r', encoding='utf-8') as f:
+        return [line.strip() for line in f if line.strip()]
 
 
 def _write_json_atomic(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + '.tmp'
-    with open(tmp_path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp_path, path)
+    fd, tmp_path = tempfile.mkstemp(prefix=".legacy-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=4, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 LEGACY_FORMAT_ITEMS = {
@@ -342,9 +351,13 @@ def _migrate_legacy_formats():
         old_path = os.path.join(os.path.dirname(new_path), old_name)
         if os.path.isfile(old_path) and not os.path.isfile(new_path):
             try:
-                convert_legacy_format_file(old_path, new_path, kind)
-                os.remove(old_path)
-            except OSError:
+                os.makedirs(os.path.dirname(new_path), exist_ok=True)
+                with open(new_path + ".lock", "a", encoding="utf-8") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if os.path.isfile(old_path) and not os.path.exists(new_path):
+                        convert_legacy_format_file(old_path, new_path, kind)
+                        os.remove(old_path)
+            except (OSError, UnicodeError, ValueError):
                 pass
 
 

@@ -147,152 +147,139 @@ def _migrate_artwork_directories():
 
 
 def _migrate_games_json_fields():
-    from faugus.core import load_json_file_or_none, save_json_file
+    from faugus.core import load_json_file, update_json_file
 
-    games = load_json_file_or_none(GAMES_JSON)
-    if not games:
-        return
+    def migrate(games):
+        field_renames = {
+            "banner": "cover",
+            "disable_hidraw": "sdl_enabled",
+            "prevent_sleep": "no_sleep",
+            "pre_launch_command": "pre_launch",
+            "post_launch_command": "post_launch",
+            "addapp_checkbox": "addapp_enabled",
+        }
 
-    field_renames = {
-        "banner": "cover",
-        "disable_hidraw": "sdl_enabled",
-        "prevent_sleep": "no_sleep",
-        "pre_launch_command": "pre_launch",
-        "post_launch_command": "post_launch",
-        "addapp_checkbox": "addapp_enabled",
-    }
+        config = load_json_file(CONFIG_FILE_DIR, {})
+        default_gpu = config.get("gpu", "").strip('"')
 
-    config = load_json_file_or_none(CONFIG_FILE_DIR) or {}
-    default_gpu = config.get("gpu", "").strip('"')
-
-    changed = False
-    for game in games:
-        if not isinstance(game, dict):
-            continue
-        if "gpu" not in game:
-            game["gpu"] = default_gpu
-            changed = True
-        if "protonfix" in game:
-            protonfix = game.pop("protonfix")
-            if protonfix:
-                args = game.get("launch_arguments", "")
-                game["launch_arguments"] = f"{args}\nGAMEID={protonfix}" if args else f"GAMEID={protonfix}"
-            changed = True
-        for old_field, new_field in field_renames.items():
-            if old_field in game:
-                game[new_field] = game.pop(old_field)
+        changed = False
+        for game in games:
+            if not isinstance(game, dict):
+                continue
+            if "gpu" not in game:
+                game["gpu"] = default_gpu
                 changed = True
+            if "protonfix" in game:
+                protonfix = game.pop("protonfix")
+                if protonfix:
+                    args = game.get("launch_arguments", "")
+                    game["launch_arguments"] = f"{args}\nGAMEID={protonfix}" if args else f"GAMEID={protonfix}"
+                changed = True
+            for old_field, new_field in field_renames.items():
+                if old_field in game:
+                    game.setdefault(new_field, game.pop(old_field))
+                    changed = True
+        return changed
 
-    if changed:
-        save_json_file(games, GAMES_JSON)
-
+    update_json_file(GAMES_JSON, list, migrate)
 
 def _migrate_config_json_values():
-    from faugus.core import latest_installed_umu_proton, load_json_file_or_none, save_json_file
+    from faugus.core import latest_installed_umu_proton, update_json_file
 
-    config = load_json_file_or_none(CONFIG_FILE_DIR)
-    if not config:
-        return
+    def migrate(config):
+        changed = False
 
-    changed = False
-
-    mode_renames = {"Blocks": "Grid", "Banners": "Covers"}
-    mode = config.get('interface-mode')
-    if mode in mode_renames:
-        config['interface-mode'] = mode_renames[mode]
-        changed = True
-
-    mode = config.get('interface-mode')
-    carrousel_was_enabled = config.get('carrousel-enabled') == 'True'
-    if mode == 'SteamGridDB':
-        config['interface-mode'] = 'Carrousel' if carrousel_was_enabled else 'Covers'
-        config['steamgriddb-enabled'] = 'True'
-        changed = True
-    elif mode == 'Covers' and carrousel_was_enabled:
-        config['interface-mode'] = 'Carrousel'
-        changed = True
-    if 'carrousel-enabled' in config:
-        config.pop('carrousel-enabled')
-        changed = True
-
-    key_renames = {
-        "hero-enabled": "banner-enabled",
-        "banner-size": "cover-size",
-        "disable-hidraw": "sdl-enabled",
-        "prevent-sleep": "no-sleep-enabled",
-        "close-onlaunch": "auto-close-on-launch",
-        "show-labels": "labels-enabled",
-        "start-boot": "autostart-enabled",
-        "start-minimized": "minimized-startup-enabled",
-        "show-categories": "categories-and-sort-enabled",
-        "enable-wow64": "wow64-enabled",
-        "window-behavior": "startup-window-size",
-    }
-    for old_key, new_key in key_renames.items():
-        if old_key in config:
-            config[new_key] = config.pop(old_key)
+        mode_renames = {"Blocks": "Grid", "Banners": "Covers"}
+        mode = config.get('interface-mode')
+        if mode in mode_renames:
+            config['interface-mode'] = mode_renames[mode]
             changed = True
 
-    global_envars = {"wayland-driver": "PROTON_ENABLE_WAYLAND=1", "wow64-enabled": "PROTON_USE_WOW64=1"}
-    for old_key, envar in global_envars.items():
-        if old_key not in config:
-            continue
-        if config[old_key] == 'True':
-            envars = load_json_file_or_none(ENVAR_DIR)
-            if envars is None:
+        mode = config.get('interface-mode')
+        carrousel_was_enabled = config.get('carrousel-enabled') == 'True'
+        if mode == 'SteamGridDB':
+            config['interface-mode'] = 'Carrousel' if carrousel_was_enabled else 'Covers'
+            config['steamgriddb-enabled'] = 'True'
+            changed = True
+        elif mode == 'Covers' and carrousel_was_enabled:
+            config['interface-mode'] = 'Carrousel'
+            changed = True
+        if 'carrousel-enabled' in config:
+            config.pop('carrousel-enabled')
+            changed = True
+
+        key_renames = {
+            "hero-enabled": "banner-enabled",
+            "banner-size": "cover-size",
+            "disable-hidraw": "sdl-enabled",
+            "prevent-sleep": "no-sleep-enabled",
+            "close-onlaunch": "auto-close-on-launch",
+            "show-labels": "labels-enabled",
+            "start-boot": "autostart-enabled",
+            "start-minimized": "minimized-startup-enabled",
+            "show-categories": "categories-and-sort-enabled",
+            "enable-wow64": "wow64-enabled",
+            "window-behavior": "startup-window-size",
+        }
+        for old_key, new_key in key_renames.items():
+            if old_key in config:
+                config.setdefault(new_key, config.pop(old_key))
+                changed = True
+
+        global_envars = {"wayland-driver": "PROTON_ENABLE_WAYLAND=1", "wow64-enabled": "PROTON_USE_WOW64=1"}
+        for old_key, envar in global_envars.items():
+            if old_key not in config:
                 continue
-            if envar not in envars:
-                envars.append(envar)
-                save_json_file(envars, ENVAR_DIR)
-        config.pop(old_key)
-        changed = True
-
-    if "categories-and-sort-enabled" in config:
-        value = config.pop("categories-and-sort-enabled")
-        config.setdefault("categories-enabled", value)
-        config.setdefault("sort-enabled", value)
-        changed = True
-
-    if 'accent-mode' not in config and 'accent-color' in config:
-        if config['accent-color'] == 'system':
-            config['accent-mode'] = 'system'
-            config['accent-color'] = 'rgb(61,174,233)'
-        else:
-            config['accent-mode'] = 'custom'
-        changed = True
-
-    inverted_key_renames = {"splash-disable": "splash-window-enabled", "disable-updates": "automatic-updates"}
-    for old_key, new_key in inverted_key_renames.items():
-        if old_key in config:
-            old_value = config.pop(old_key)
-            config[new_key] = 'False' if old_value == 'True' else 'True'
+            if config[old_key] == 'True':
+                def add_envar(envars):
+                    if not all(isinstance(item, str) for item in envars):
+                        raise ValueError("Environment variables contain an invalid entry")
+                    if envar in envars:
+                        return False
+                    envars.append(envar)
+                update_json_file(ENVAR_DIR, list, add_envar)
+            config.pop(old_key)
             changed = True
 
-    if 'default-runner' in config and not config['default-runner'].strip('"'):
-        config['default-runner'] = latest_installed_umu_proton() or 'Proton-CachyOS Latest'
-        changed = True
+        if "categories-and-sort-enabled" in config:
+            value = config.pop("categories-and-sort-enabled")
+            config.setdefault("categories-enabled", value)
+            config.setdefault("sort-enabled", value)
+            changed = True
 
-    if changed:
-        save_json_file(config, CONFIG_FILE_DIR)
+        if 'accent-mode' not in config and 'accent-color' in config:
+            if config['accent-color'] == 'system':
+                config['accent-mode'] = 'system'
+                config['accent-color'] = 'rgb(61,174,233)'
+            else:
+                config['accent-mode'] = 'custom'
+            changed = True
 
+        inverted_key_renames = {"splash-disable": "splash-window-enabled", "disable-updates": "automatic-updates"}
+        for old_key, new_key in inverted_key_renames.items():
+            if old_key in config:
+                old_value = config.pop(old_key)
+                config[new_key] = 'False' if old_value == 'True' else 'True'
+                changed = True
+
+        if 'default-runner' in config and not config['default-runner'].strip('"'):
+            config['default-runner'] = latest_installed_umu_proton() or 'Proton-CachyOS Latest'
+            changed = True
+        return changed
+
+    update_json_file(CONFIG_FILE_DIR, dict, migrate)
 
 def _migrate_filechooser_folder_keys():
-    from faugus.core import load_json_file_or_none, save_json_file
+    from faugus.core import update_json_file
 
-    folders = load_json_file_or_none(FILECHOOSER_FOLDERS_FILE)
-    if not folders:
-        return
-
-    key_renames = {"pre_launch_command": "pre_launch", "post_launch_command": "post_launch"}
-
-    changed = False
-    for old_key, new_key in key_renames.items():
-        if old_key in folders:
-            folders[new_key] = folders.pop(old_key)
-            changed = True
-
-    if changed:
-        save_json_file(folders, FILECHOOSER_FOLDERS_FILE)
+    def migrate(folders):
+        changed = False
+        for old_key, new_key in {"pre_launch_command": "pre_launch", "post_launch_command": "post_launch"}.items():
+            if old_key in folders:
+                folders.setdefault(new_key, folders.pop(old_key))
+                changed = True
+        return changed
+    update_json_file(FILECHOOSER_FOLDERS_FILE, dict, migrate)
 
 
 def _collect_desktop_backups():

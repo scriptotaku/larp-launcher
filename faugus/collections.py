@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from faugus.library_filters import game_matches_query
+from faugus.core import lock_data_files, save_json_file
 
 
 @dataclass(frozen=True)
@@ -59,10 +60,34 @@ def save_collections(path, collections):
             continue
         seen.add(item.name.casefold())
         normalized.append(asdict(item))
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(normalized, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    save_json_file(normalized, path)
     return [Collection(item["name"], item["query"]) for item in normalized]
+
+
+def update_collections(path, transform):
+    """Read, validate and modify collections without overwriting another editor."""
+    path = Path(path)
+    with lock_data_files([path]):
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raw = []
+        if isinstance(raw, dict) and set(raw) == {"collections"}:
+            raw = raw["collections"]
+        if not isinstance(raw, list):
+            raise ValueError("The saved collections file has an unexpected format.")
+        existing = []
+        names = set()
+        for item in raw:
+            if (not isinstance(item, dict) or set(item) - {"name", "query"}
+                    or not isinstance(item.get("name"), str) or not isinstance(item.get("query", ""), str)):
+                raise ValueError("A saved collection has an unsupported format.")
+            key = item["name"].strip().casefold()
+            if not key or key in names:
+                raise ValueError("Saved collection names must be unique.")
+            names.add(key)
+            existing.append(Collection(item["name"].strip(), item.get("query", "").strip()))
+        return save_collections(path, transform(existing))
 
 
 def upsert_collection(collections, name, query):

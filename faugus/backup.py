@@ -1,8 +1,14 @@
 from faugus.window_utils import utility_header
+from faugus.core import lock_data_files, validate_library
+from faugus.deletion_safety import validate_restore_target, validate_shortcut_restore
+from faugus.runner_install import runner_destination_lock
 from faugus.game_catalog import format_game_title
 import os
 import shutil
 import warnings
+import tempfile
+from pathlib import Path
+from contextlib import nullcontext
 import gi
 
 warnings.filterwarnings('ignore', category=DeprecationWarning)
@@ -979,7 +985,7 @@ class BackupContent:
                 if new_date:
                     latest_config = load_config()
                     latest_config['backup-last-date'] = new_date
-                    save_config(latest_config)
+                    save_config(latest_config, keys=("backup-last-date",))
                 GLib.idle_add(self.on_backup_finished, new_date)
             except Exception:
                 GLib.idle_add(self.on_backup_finished, None)
@@ -1051,7 +1057,10 @@ class BackupContent:
         self.config.pop('backup-shortcut-ids', None)
         self.config['backup-proton-ids'] = [item["gameid"] for item in protons]
 
-        save_config(self.config)
+        save_config(self.config, keys=("backup-auto-enabled", "backup-frequency", "backup-target-day",
+                                      "backup-target-time", "backup-dest-dir", "backup-excluded-game-ids",
+                                      "backup-excluded-prefix-ids", "backup-excluded-shortcut-ids", "backup-proton-ids"),
+                    remove=("backup-prefix-ids", "backup-shortcut-ids"))
 
         setup_autostart(is_enabled)
 
@@ -1324,24 +1333,26 @@ class RestoreContent:
             def restore_worker():
                 error = None
                 try:
+                    live_games = load_json_file(GAMES_JSON, default=[])
+                    prefix_root = load_config().get("default-prefix", PREFIXES_DIR)
+                    for item in selected_prefixes:
+                        validate_restore_target("prefixes", item["path"], item["gameid"], prefix_root, live_games, COMPATIBILITY_DIRS)
+                    for item in selected_protons:
+                        validate_restore_target("protons", item["path"], item["gameid"], prefix_root, live_games, COMPATIBILITY_DIRS)
+                    for item in selected_shortcuts:
+                        for path in item["files"]:
+                            validate_shortcut_restore(path, item["gameid"], (APP_DIR, DESKTOP_DIR), LAUNCHER_PATH)
                     restore_settings(os.path.join(temp_dir, "settings"), selected_games)
                     suppress_immediate_auto_backup(load_config())
-
-                    apps_files, desktop_files = list_faugus_shortcut_files()
-                    for existing in apps_files + desktop_files:
-                        try:
-                            os.remove(existing)
-                        except OSError:
-                            pass
 
                     for item in selected_shortcuts:
                         restore_shortcut_group(temp_dir, item["gameid"], item["files"])
 
                     for item in selected_prefixes:
-                        restore_backup_item(temp_dir, "prefixes", item["gameid"], item["path"])
+                        restore_backup_item(temp_dir, "prefixes", item["gameid"], item["path"], prefix_root, live_games)
 
                     for item in selected_protons:
-                        restore_backup_item(temp_dir, "protons", item["gameid"], item["path"])
+                        restore_backup_item(temp_dir, "protons", item["gameid"], item["path"], prefix_root, live_games)
 
                     shutil.rmtree(temp_dir, ignore_errors=True)
                 except Exception as e:
@@ -1423,57 +1434,173 @@ class RestorePage(RestoreContent, Gtk.Box):
 
 
 def restore_settings(settings_dir, selected_games=None):
+    roots = faugus_roots()
+    tracked = (("config", "config.json"), ("config", "envar.json"),
+               ("data", "games.json"), ("data", "presets.json"),
+               ("data", "categories.json"), ("data", "collections.json"),
+               ("data", "custom-order.json"), ("data", "session-history.jsonl"),
+               ("state", "running-games.json"), ("state", "latest-games.json"),
+               ("state", "recent-run-files.json"), ("state", "filechooser_folders.json"))
+    paths = [os.path.join(roots[key], name) for key, name in tracked if key in roots]
+    with lock_data_files(paths):
+        return _restore_settings_locked(settings_dir, selected_games)
+
+
+def _restore_settings_locked(settings_dir, selected_games=None):
     if not os.path.isdir(settings_dir):
         return
 
-    keep = os.path.realpath(FAUGUS_TEMP)
-    for root in faugus_roots().values():
-        for entry in os.scandir(root) if os.path.isdir(root) else []:
-            if entry.path == keep:
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                shutil.rmtree(entry.path)
-            else:
-                os.remove(entry.path)
-        os.makedirs(root, exist_ok=True)
-
     roots = faugus_roots()
     is_nested = any(os.path.isdir(os.path.join(settings_dir, name)) for name in roots)
-
     selected_ids = set(selected_games) if selected_games is not None else None
     filtered = []
     included_image_basenames = set()
+    games_json_src = os.path.join(settings_dir, "data", "games.json") if is_nested else os.path.join(settings_dir, "games.json")
+    config_json_src = os.path.join(settings_dir, "config", "config.json") if is_nested else os.path.join(settings_dir, "config.json")
+    # Preflight before touching live data; malformed or incompatible backup
+    # files must never turn a restore into a destructive partial wipe.
+    for path, expected in ((games_json_src, list), (config_json_src, dict)):
+        if os.path.exists(path):
+            data = load_json_file(path, default=expected())
+            if expected is list:
+                validate_library(data)
+    other_files = {
+        "config": {"envar.json": list},
+        "data": {"presets.json": list, "categories.json": list,
+                 "custom-order.json": dict, "launch-profiles.json": dict},
+        "state": {"running-games.json": dict, "latest-games.json": list,
+                  "recent-run-files.json": dict, "filechooser_folders.json": dict},
+    }
+    for root_name, files in other_files.items():
+        for filename, expected in files.items():
+            source = Path(settings_dir) / root_name / filename if is_nested else Path(settings_dir) / filename
+            if source.exists():
+                value = load_json_file(source, default=expected())
+                if filename in ("envar.json", "presets.json", "categories.json") and not all(isinstance(item, str) for item in value):
+                    raise ValueError(f"Invalid entries in backup file {filename}")
+    collections_src = Path(settings_dir) / "data" / "collections.json" if is_nested else Path(settings_dir) / "collections.json"
+    if collections_src.exists():
+        import json
+        with collections_src.open(encoding="utf-8") as source:
+            collections = json.load(source)
+        if isinstance(collections, dict) and set(collections) == {"collections"}:
+            collections = collections["collections"]
+        if not isinstance(collections, list) or not all(isinstance(item, dict) and not set(item) - {"name", "query"} and isinstance(item.get("name"), str) and isinstance(item.get("query", ""), str) and item["name"].strip() for item in collections):
+            raise ValueError("Invalid collections in backup")
+        names = [item["name"].strip().casefold() for item in collections]
+        if len(names) != len(set(names)):
+            raise ValueError("Duplicate collection names in backup")
+    if ("data" in roots and os.path.exists(os.path.join(roots["data"], "games.json"))
+            and not os.path.isfile(games_json_src)):
+        raise ValueError("The backup does not contain a game library")
+    if ("config" in roots and os.path.exists(os.path.join(roots["config"], "config.json"))
+            and not os.path.isfile(config_json_src)
+            and not (not is_nested and os.path.isfile(os.path.join(settings_dir, "config.ini")))):
+        raise ValueError("The backup does not contain launcher configuration")
     if selected_ids is not None:
-        games_json_src = os.path.join(settings_dir, "data", "games.json") if is_nested else os.path.join(settings_dir, "games.json")
         filtered = filter_selected_games(load_json_file(games_json_src, default=[]), selected_ids)
         included_image_basenames = image_basenames(filtered)
 
+    keep = os.path.realpath(FAUGUS_TEMP)
     if is_nested:
-        for root_name, root_path in roots.items():
-            src_root = os.path.join(settings_dir, root_name)
-            if not os.path.isdir(src_root):
+        return _restore_nested_settings(settings_dir, roots, selected_ids, filtered, included_image_basenames, keep)
+    with tempfile.TemporaryDirectory(prefix="flat-settings-", dir=Path(settings_dir).parent) as normalized:
+        for root_name in roots:
+            (Path(normalized) / root_name).mkdir()
+        for item in os.listdir(settings_dir):
+            if item.endswith(".lock"):
                 continue
-            os.makedirs(root_path, exist_ok=True)
-            for entry in os.scandir(src_root):
-                target = os.path.join(root_path, entry.name)
-                if selected_ids is not None and entry.name == "games.json":
-                    save_json_file(filtered, target)
-                elif selected_ids is not None and entry.name in ("covers", "banners", "icons"):
-                    _copy_dir_including(entry.path, target, included_image_basenames)
-                elif entry.is_dir():
-                    shutil.copytree(entry.path, target, dirs_exist_ok=True)
-                else:
-                    shutil.copy2(entry.path, target)
-        return
+            source = Path(settings_dir) / item
+            destination = BACKUP_ITEMS.get(item) or LEGACY_BACKUP_DIR_ITEMS.get(item)
+            legacy = LEGACY_FORMAT_ITEMS.get(item) if destination is None else None
+            if legacy:
+                destination = legacy[0]
+            if destination is None:
+                continue
+            destination = Path(destination).resolve(strict=False)
+            for root_name, root in roots.items():
+                root = Path(root).resolve(strict=False)
+                if destination.is_relative_to(root) and destination != root:
+                    staged = Path(normalized) / root_name / destination.relative_to(root)
+                    staged.parent.mkdir(parents=True, exist_ok=True)
+                    if legacy:
+                        convert_legacy_format_file(str(source), str(staged), legacy[1])
+                    elif source.is_symlink():
+                        raise ValueError("Settings backup contains a symbolic-link root entry")
+                    elif source.is_dir():
+                        shutil.copytree(source, staged, symlinks=True, dirs_exist_ok=True)
+                    elif source.is_file():
+                        shutil.copy2(source, staged)
+                    break
+            else:
+                raise ValueError("Legacy restore destination is outside launcher settings roots")
+        return _restore_nested_settings(normalized, roots, selected_ids, filtered, included_image_basenames, keep)
 
-    for item in os.listdir(settings_dir):
-        src = os.path.join(settings_dir, item)
-        if selected_ids is not None and item == "games.json":
-            save_json_file(filtered, GAMES_JSON)
-        elif selected_ids is not None and item in ("covers", "banners", "icons"):
-            _copy_dir_including(src, BACKUP_ITEMS[item], included_image_basenames)
-        else:
-            _restore_flat_item(item, src)
+
+def _restore_nested_settings(settings_dir, roots, selected_ids, filtered, included_images, keep):
+    """Stage every settings root before replacing files, with error rollback."""
+    stages, installed, moved = [], [], []
+    rollback_failed = False
+    try:
+        for name, root in roots.items():
+            root = Path(root)
+            root.mkdir(parents=True, exist_ok=True)
+            stage = Path(tempfile.mkdtemp(prefix=".larp-settings-restore-", dir=root.parent))
+            stages.append(stage)
+            new, old = stage / "new", stage / "old"
+            new.mkdir()
+            old.mkdir()
+            source = Path(settings_dir) / name
+            if source.is_dir():
+                for entry in source.iterdir():
+                    if entry.name.endswith(".lock") or (name == "data" and entry.name == "catalog"):
+                        continue
+                    target = new / entry.name
+                    if selected_ids is not None and entry.name == "games.json":
+                        save_json_file(filtered, target)
+                    elif selected_ids is not None and entry.name in ("covers", "banners", "icons"):
+                        _copy_dir_including(str(entry), str(target), included_images)
+                    elif entry.is_symlink():
+                        raise ValueError("Settings backup contains a symbolic-link root entry")
+                    elif entry.is_dir():
+                        shutil.copytree(entry, target, symlinks=True)
+                    elif entry.is_file():
+                        shutil.copy2(entry, target)
+        for (name, root_value), stage in zip(roots.items(), stages):
+            root, new, old = Path(root_value), stage / "new", stage / "old"
+            replacements = {entry.name for entry in new.iterdir()}
+            for entry in root.iterdir():
+                if entry.name not in replacements or entry.name.endswith(".lock") or os.path.realpath(entry) == keep:
+                    continue
+                os.replace(entry, old / entry.name)
+                moved.append((old / entry.name, entry))
+            for entry in new.iterdir():
+                target = root / entry.name
+                if target.exists() or target.is_symlink():
+                    raise ValueError("Settings backup conflicts with a protected file")
+                os.replace(entry, target)
+                installed.append(target)
+    except BaseException as error:
+        for target in reversed(installed):
+            try:
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink(missing_ok=True)
+            except OSError:
+                rollback_failed = True
+        for original, target in reversed(moved):
+            try:
+                os.replace(original, target)
+            except OSError:
+                rollback_failed = True
+        if rollback_failed:
+            raise RuntimeError(f"Settings restore failed; recovery files are retained at: {', '.join(map(str, stages))}") from error
+        raise
+    finally:
+        if not rollback_failed:
+            for stage in stages:
+                shutil.rmtree(stage, ignore_errors=True)
 
 
 def _restore_flat_item(item, src, wipe_existing=False):
@@ -1505,6 +1632,7 @@ def restore_shortcut_group(temp_dir, gameid, original_paths):
         return
 
     for original_path in original_paths:
+        original_path = str(validate_shortcut_restore(original_path, gameid, (APP_DIR, DESKTOP_DIR), LAUNCHER_PATH))
         src = os.path.join(src_dir, os.path.basename(original_path))
         if os.path.isfile(src):
             os.makedirs(os.path.dirname(original_path), exist_ok=True)
@@ -1517,14 +1645,41 @@ def restore_shortcut_group(temp_dir, gameid, original_paths):
             shutil.copytree(icons_src, SHORTCUT_ICONS_DIR, dirs_exist_ok=True)
 
 
-def restore_backup_item(temp_dir, category, item_id, original_path):
+def restore_backup_item(temp_dir, category, item_id, original_path, prefix_root=None, live_games=None):
     src = os.path.join(temp_dir, category, item_id)
     if not os.path.isdir(src) or not original_path:
         return
-    os.makedirs(os.path.dirname(original_path), exist_ok=True)
-    if os.path.isdir(original_path):
-        shutil.rmtree(original_path)
-    shutil.copytree(src, original_path, symlinks=True)
+    if live_games is None:
+        live_games = load_json_file(GAMES_JSON, default=[])
+    if prefix_root is None:
+        prefix_root = load_config().get("default-prefix", PREFIXES_DIR)
+    target = validate_restore_target(category, original_path, item_id, prefix_root, live_games, COMPATIBILITY_DIRS)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock = runner_destination_lock(target) if category == "protons" else nullcontext()
+    with lock:
+        _replace_restored_directory(src, target)
+
+
+def _replace_restored_directory(src, target):
+    stage = Path(tempfile.mkdtemp(prefix=".larp-restore-", dir=target.parent))
+    staged, previous = stage / "replacement", stage / "previous"
+    try:
+        shutil.copytree(src, staged, symlinks=True)
+        if target.is_symlink():
+            raise ValueError("Restore destination became a symbolic link")
+        if target.exists():
+            os.replace(target, previous)
+        try:
+            os.replace(staged, target)
+        except BaseException:
+            if previous.exists():
+                os.replace(previous, target)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous)
+    finally:
+        if not previous.exists():
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def restore_legacy_flat(temp_dir):

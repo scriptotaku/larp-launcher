@@ -19,7 +19,8 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from faugus.path_manager import FAUGUS_PNG_RASTER, PRODUCT_NAME, PathManager, GAMES_JSON, PRESETS_FILE, COMPATIBILITY_DIRS, FAUGUS_LAUNCHER_STATE_DIR, PROTON_CACHYOS, MANGOHUD_DIR, GAMEMODERUN, ICONS_DIR, COVERS_DIR, FILECHOOSER_FOLDERS_FILE, CONFIG_FILE_DIR, COLLECTIONS_FILE
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, Pango, GObject, Adw
-from faugus.core import umu_game_id, game_wm_class, stop_request_path, kill_by_faugusid, ensure_parent_dir, atomic_write, load_json_file, save_json_file, build_lossless_env, expand_path, resolve_protonpath, resolve_game_runner, get_gpus, scan_gpus, get_steamgriddb_session, fetch_steamgriddb_candidates, load_json_file_or_none, version_key, latest_installed_umu_proton, update_games_json
+from faugus.core import umu_game_id, game_wm_class, stop_request_path, kill_by_faugusid, force_terminate_pidfds, ensure_parent_dir, atomic_write, load_json_file, save_json_file, update_json_file, build_lossless_env, expand_path, resolve_protonpath, resolve_game_runner, get_gpus, scan_gpus, get_steamgriddb_session, fetch_steamgriddb_candidates, load_json_file_or_none, version_key, latest_installed_umu_proton, update_games_json
+from faugus.library_persistence import replace_list_if_unchanged
 
 os.environ.setdefault("VK_LOADER_LAYERS_DISABLE", "VK_LAYER_LSFGVK_frame_generation")
 
@@ -72,7 +73,7 @@ def request_game_stop(gameid):
         return
     try:
         open(stop_request_path(gameid), "w").close()
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 
@@ -1202,8 +1203,12 @@ def set_file_chooser_start_folder(filechooser, key, preferred_path=None):
 
         folder = path if os.path.isdir(path) else os.path.dirname(path)
         if folder and _last_filechooser_folder.get(key) != folder:
-            _last_filechooser_folder[key] = folder
-            save_json_file(_last_filechooser_folder, FILECHOOSER_FOLDERS_FILE)
+            try:
+                update_json_file(FILECHOOSER_FOLDERS_FILE, dict, lambda current: current.update({key: folder}))
+            except (OSError, ValueError, TypeError) as error:
+                print(f"Could not remember file chooser folder: {error}")
+            else:
+                _last_filechooser_folder[key] = folder
 
     filechooser.connect("response", remember_folder)
 
@@ -1972,7 +1977,10 @@ class HookEntriesMixin:
 class LaunchArgumentsEditor:
     def __init__(self, current_launch_arguments=""):
         self.store_presets = Gtk.ListStore(str)
-        for item in load_json_file(PRESETS_FILE, default=[]):
+        self._presets_snapshot = load_json_file(PRESETS_FILE, default=[])
+        if not all(isinstance(item, str) for item in self._presets_snapshot):
+            raise ValueError("The preset file contains an invalid entry")
+        for item in self._presets_snapshot:
             self.store_presets.append([item])
         self.store_presets.append([""])
 
@@ -2205,7 +2213,9 @@ class LaunchArgumentsEditor:
 
     def save_presets(self):
         self.commit_presets_edit()
-        save_json_file([row[0] for row in self.store_presets if row[0].strip()], PRESETS_FILE)
+        desired = [row[0] for row in self.store_presets if row[0].strip()]
+        update_json_file(PRESETS_FILE, list, lambda current: replace_list_if_unchanged(current, self._presets_snapshot, desired))
+        self._presets_snapshot = desired
 
 
 class LaunchArgumentsMixin:

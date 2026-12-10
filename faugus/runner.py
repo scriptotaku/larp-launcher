@@ -25,6 +25,7 @@ from faugus.statistics import SessionHistory, SessionRecord
 from faugus.path_manager import PRODUCT_NAME
 from faugus.launch_profiles import resolve_profile
 from faugus.launch_targets import resolve_launch_target
+from faugus.deletion_safety import open_game_log, safe_log_directory
 
 GLib.set_prgname("io.github.faugus.faugus-launcher")
 
@@ -299,19 +300,27 @@ class FaugusRun:
 
         if self.logging_enabled:
             self.log_dir = os.environ.get("LOG_DIR") or "default"
+            try:
+                safe_log_directory(LOGS_DIR, self.log_dir)
+            except ValueError as error:
+                print(f"Logging disabled: {error}")
+                self.logging_enabled = False
 
         if not os.environ.get("PROTONPATH") == "umu-sniper":
             if self.logging_enabled:
                 set_env("UMU_LOG", "1")
 
-                target_dir = f"{LOGS_DIR}/{self.log_dir}"
-                set_env("PROTON_LOG_DIR", target_dir)
+                target_dir = safe_log_directory(LOGS_DIR, self.log_dir)
+                set_env("PROTON_LOG_DIR", str(target_dir))
                 set_env("PROTON_LOG", "1")
 
-                if os.path.exists(target_dir):
-                    for file in os.listdir(target_dir):
-                        if "steam" in file or "proton" in file:
-                            os.remove(f"{target_dir}/{file}")
+                try:
+                    if target_dir.is_dir():
+                        for file in target_dir.iterdir():
+                            if ("steam" in file.name or "proton" in file.name) and file.is_file() and not file.is_symlink():
+                                file.unlink()
+                except OSError as error:
+                    print(f"Could not clean old logs: {error}")
 
         if not os.environ.get("WINEPREFIX") and not os.environ.get("DISABLE_UMU"):
             if not os.environ.get("PROTONPATH") in ["umu-steamrt4", "umu-sniper", "umu-soldier", "umu-scout", "umu-host"]:
@@ -389,9 +398,10 @@ class FaugusRun:
         def start_and_watch(cmd, is_game=False):
             log_file = None
             if self.logging_enabled:
-                log_path = Path(LOGS_DIR) / self.log_dir
-                log_path.mkdir(parents=True, exist_ok=True)
-                log_file = open(log_path / "umu.log", "a", encoding="utf-8")
+                try:
+                    log_file = open_game_log(LOGS_DIR, self.log_dir)
+                except (OSError, ValueError) as error:
+                    print(f"Could not open game log: {error}")
 
             process = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -813,12 +823,12 @@ class FaugusRun:
         self._discord_close()
 
     def _mark_running(self, running):
-        games = load_json_file(RUNNING_GAMES, {})
-        if running:
-            games[self.gameid] = os.getpid()
-        else:
-            games.pop(self.gameid, None)
-        save_json_file(games, RUNNING_GAMES)
+        def update(games):
+            if running:
+                games[self.gameid] = os.getpid()
+            elif games.get(self.gameid) == os.getpid():
+                games.pop(self.gameid, None)
+        update_json_file(RUNNING_GAMES, dict, update)
 
     def _check_stop_request(self):
         path = stop_request_path(self.gameid)
@@ -837,20 +847,26 @@ class FaugusRun:
         if runtime <= 0:
             return
 
-        self.cfg.load_config()
-        self.cfg.set_value("playtime", self.cfg_playtime_baseline + runtime)
-        self.cfg.save_config()
+        config_delta = max(0, runtime - getattr(self, "_saved_config_runtime", 0))
+        if config_delta:
+            def update_config(config):
+                config["playtime"] = str(int(config.get("playtime", 0)) + config_delta)
+            update_json_file(CONFIG_FILE_DIR, dict, update_config)
+            self._saved_config_runtime = runtime
 
         if not self.gameid:
             return
 
-        games = load_json_file(GAMES_JSON, [])
-        for game in games:
-            if game.get("gameid") == self.gameid:
-                game["playtime"] = self.game_playtime_baseline + runtime
-                game["last_played"] = datetime.now().isoformat()
-                break
-        save_json_file(games, GAMES_JSON)
+        game_delta = max(0, runtime - getattr(self, "_saved_game_runtime", 0))
+        def update(games):
+            for game in games:
+                if isinstance(game, dict) and game.get("gameid") == self.gameid:
+                    game["playtime"] = int(game.get("playtime", 0) or 0) + game_delta
+                    game["last_played"] = datetime.now().isoformat()
+                    return True
+            return False
+        if update_json_file(GAMES_JSON, list, update):
+            self._saved_game_runtime = runtime
 
     def _record_session(self):
         if self.session_recorded or not self.gameid or not hasattr(self, "start_time"):
@@ -887,18 +903,19 @@ class FaugusRun:
             if self.gameid:
                 kill_by_faugusid(self.gameid)
 
-            if self.process:
+            if self.process and self.process.poll() is None:
                 try:
                     pgid = os.getpgid(self.process.pid)
-                    os.killpg(pgid, signal.SIGKILL)
-                    return
+                    if pgid == self.process.pid:
+                        os.killpg(pgid, signal.SIGTERM)
+                        return
                 except (ProcessLookupError, OSError):
                     pass
                 try:
                     parent = psutil.Process(self.process.pid)
                     for child in parent.children(recursive=True):
-                        child.kill()
-                    parent.kill()
+                        child.terminate()
+                    parent.terminate()
                 except psutil.NoSuchProcess:
                     pass
 
@@ -950,16 +967,15 @@ class FaugusRun:
                 pass
 
         if self.logging_enabled:
-            target_dir = f"{LOGS_DIR}/{self.log_dir}"
-
-            if os.path.exists(target_dir):
-                for file in os.listdir(target_dir):
-                    if "steam" in file:
-                        old_path = f"{target_dir}/{file}"
-                        new_path = f"{target_dir}/proton.log"
-
-                        os.rename(old_path, new_path)
-                        break
+            try:
+                target_dir = safe_log_directory(LOGS_DIR, self.log_dir)
+                if target_dir.is_dir():
+                    for file in target_dir.iterdir():
+                        if "steam" in file.name and file.is_file() and not file.is_symlink():
+                            os.rename(file, target_dir / "proton.log")
+                            break
+            except (OSError, ValueError) as error:
+                print(f"Could not finalize game log: {error}")
 
         def finish():
             self.close_splash_window()

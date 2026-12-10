@@ -10,6 +10,7 @@ import argparse
 
 from faugus.path_manager import COMPATIBILITY_DIR
 from faugus.core import github_api_headers
+from faugus.runner_install import install_runner_stream
 
 CONFIGS = {
     "ge": {
@@ -136,7 +137,7 @@ def get_latest_tag_and_url(api, archive_ext):
     if not asset:
         raise ReleaseApiError("the latest release has no matching archive")
 
-    return data["tag_name"], asset["browser_download_url"], asset["name"]
+    return data["tag_name"], asset["browser_download_url"], asset["name"], asset.get("digest")
 
 
 def get_installed_version(proton_dir):
@@ -187,32 +188,19 @@ def rewrite_compatibilitytool_vdf(proton_dir, display_name):
     )
 
 
-def install_proton_latest(proton_dir, url, asset_name, label, progress=None):
-    tmp = COMPATIBILITY_DIR / "__proton_tmp__"
-
+def install_proton_latest(proton_dir, url, asset_name, label, progress=None, expected_digest=None):
     try:
         print(f"{'Updating' if proton_dir.exists() else 'Downloading'} {label}...", flush=True)
-        tmp.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        response = urllib.request.urlopen(req, timeout=30)
-        if progress:
-            response = StreamProgress(response, int(response.headers.get("Content-Length", 0)), progress)
-
-        with tarfile.open(fileobj=response, mode=get_tar_mode(asset_name)) as tar:
-            tar.extractall(tmp, filter="tar")
+        with urllib.request.urlopen(req, timeout=30) as response:
+            size = int(response.headers.get("Content-Length", 0))
+            stream = StreamProgress(response, size, progress) if progress else response
+            install_runner_stream(proton_dir, stream, get_tar_mode(asset_name),
+                                  prepare=lambda path: rewrite_compatibilitytool_vdf(path, proton_dir.name),
+                                  expected_digest=expected_digest, expected_size=size or None)
     except Exception as e:
         print(f"Error downloading/extracting {label}: {e}", flush=True)
-        if tmp.exists():
-            shutil.rmtree(tmp)
         raise
-
-    extracted = next(tmp.iterdir())
-
-    if proton_dir.exists():
-        shutil.rmtree(proton_dir)
-
-    extracted.rename(proton_dir)
-    shutil.rmtree(tmp)
 
 
 def ensure_latest(kind, progress=None):
@@ -222,7 +210,7 @@ def ensure_latest(kind, progress=None):
     proton_dir.parent.mkdir(parents=True, exist_ok=True)
 
     try:
-        latest_tag, url, asset_name = get_latest_tag_and_url(cfg["api"], cfg["archive_ext"])
+        latest_tag, url, asset_name, digest = get_latest_tag_and_url(cfg["api"], cfg["archive_ext"])
     except ReleaseApiError:
         print(f"Could not determine the latest {cfg['label']} release.", flush=True)
         raise
@@ -233,8 +221,7 @@ def ensure_latest(kind, progress=None):
         print(f"{cfg['label']} is up to date.", flush=True)
         return
 
-    install_proton_latest(proton_dir, url, asset_name, cfg["label"], progress)
-    rewrite_compatibilitytool_vdf(proton_dir, cfg["dir"])
+    install_proton_latest(proton_dir, url, asset_name, cfg["label"], progress, expected_digest=digest)
 
 
 def main():

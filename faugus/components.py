@@ -5,10 +5,11 @@ import sys
 import requests
 import tarfile
 import shutil
+import tempfile
 
 from faugus.proton_downloader import ProgressPrinter
 from faugus.path_manager import FAUGUS_LAUNCHER_SHARE_DIR, DOWNLOAD_DIR, UMU_RUN, VOICES_DIR
-from faugus.core import github_api_headers
+from faugus.core import github_api_headers, lock_data_files, atomic_write
 
 UMU_URL_TEMPLATE = "https://github.com/Faugus/umu-launcher/releases/download/{}/umu-run"
 UMU_VERSION_API = "https://api.github.com/repos/Faugus/umu-launcher/releases"
@@ -36,18 +37,24 @@ def get_installed_umu_version():
 def download_file(url, path, timeout):
     response = requests.get(url, stream=True, timeout=timeout)
     if response.status_code != 200:
+        response.close()
         return False
 
     total = int(response.headers.get("Content-Length", 0))
     progress = ProgressPrinter()
     downloaded = 0
 
-    with open(path, "wb") as f:
-        for chunk in response.iter_content(chunk_size=65536):
-            f.write(chunk)
-            downloaded += len(chunk)
-            if total:
-                progress(downloaded / total)
+    try:
+        with open(path, "wb") as f:
+            for chunk in response.iter_content(chunk_size=65536):
+                f.write(chunk)
+                downloaded += len(chunk)
+                if total:
+                    progress(downloaded / total)
+    finally:
+        response.close()
+    if not downloaded or (total and downloaded != total):
+        raise IOError("Incomplete component download")
     return True
 
 
@@ -58,13 +65,18 @@ def download_umu_run(version):
 
         action = "Updating" if os.path.exists(UMU_RUN) else "Downloading"
         print(f"{action} UMU-Launcher...", version, flush=True)
-        if not download_file(url, UMU_RUN, 10):
-            return
-
-        os.chmod(UMU_RUN, 0o755)
-
-        with open(UMU_VERSION_FILE, "w") as f:
-            f.write(version)
+        with lock_data_files([UMU_RUN]):
+            fd, temporary = tempfile.mkstemp(prefix=".umu-", dir=FAUGUS_LAUNCHER_SHARE_DIR)
+            os.close(fd)
+            try:
+                if not download_file(url, temporary, 10):
+                    return
+                os.chmod(temporary, 0o755)
+                os.replace(temporary, UMU_RUN)
+                atomic_write(UMU_VERSION_FILE, lambda f: f.write(version))
+            finally:
+                if os.path.exists(temporary):
+                    os.remove(temporary)
     except Exception:
         return
 
@@ -111,14 +123,15 @@ def download_and_extract(url, download_dir):
         download_path = os.path.join(download_dir, file_name)
 
         if not download_file(url, download_path, 15):
-            return
+            return False
 
         with tarfile.open(download_path, "r:gz") as tar:
-            tar.extractall(path=download_dir, filter=lambda tarinfo, path: tarinfo)
+            tar.extractall(path=download_dir, filter="data")
 
         os.remove(download_path)
+        return True
     except Exception:
-        return
+        return False
 
 
 def check_for_updates():
@@ -131,17 +144,36 @@ def check_for_updates():
             eac_url = EAC_URL.format(latest_version)
             action = "Updating" if installed_version else "Downloading"
 
-            if os.path.exists(DOWNLOAD_DIR):
-                shutil.rmtree(DOWNLOAD_DIR)
-            os.makedirs(DOWNLOAD_DIR, exist_ok=True)
-
-            print(f"{action} BattlEye...", flush=True)
-            download_and_extract(be_url, DOWNLOAD_DIR)
-            print(f"{action} Easy Anti-Cheat...", flush=True)
-            download_and_extract(eac_url, DOWNLOAD_DIR)
-
-            with open(VERSION_FILE, "w") as f:
-                f.write(latest_version)
+            parent = os.path.dirname(DOWNLOAD_DIR)
+            os.makedirs(parent, exist_ok=True)
+            with lock_data_files([DOWNLOAD_DIR]):
+                previous = DOWNLOAD_DIR + ".previous"
+                if os.path.exists(previous):
+                    if os.path.exists(DOWNLOAD_DIR):
+                        raise RuntimeError(f"Component recovery requires review: {previous}")
+                    os.replace(previous, DOWNLOAD_DIR)
+                stage = tempfile.mkdtemp(prefix=".components-", dir=parent)
+                try:
+                    print(f"{action} BattlEye...", flush=True)
+                    be_ok = download_and_extract(be_url, stage)
+                    print(f"{action} Easy Anti-Cheat...", flush=True)
+                    eac_ok = download_and_extract(eac_url, stage)
+                    if not be_ok or not eac_ok or not all(os.path.isdir(os.path.join(stage, name)) for name in ("be", "eac")):
+                        raise IOError("Component download or validation failed")
+                    with open(os.path.join(stage, "version.txt"), "w") as f:
+                        f.write(latest_version)
+                    if os.path.exists(DOWNLOAD_DIR):
+                        os.replace(DOWNLOAD_DIR, previous)
+                    try:
+                        os.replace(stage, DOWNLOAD_DIR)
+                    except BaseException:
+                        if os.path.exists(previous):
+                            os.replace(previous, DOWNLOAD_DIR)
+                        raise
+                    if os.path.exists(previous):
+                        shutil.rmtree(previous)
+                finally:
+                    shutil.rmtree(stage, ignore_errors=True)
         else:
             print("BattlEye and Easy Anti-Cheat are up to date.", flush=True)
 

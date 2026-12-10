@@ -1,10 +1,48 @@
 import os
+import shlex
 import subprocess
+import tempfile
 import zlib
 
 import vdf
 from pathlib import Path
 from faugus.path_manager import PathManager, IS_FLATPAK
+
+
+def save_steam_shortcuts(shortcuts, path):
+    """Replace a Steam shortcut file only after the full VDF is written."""
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".larp-shortcuts-", dir=directory)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            if os.path.exists(path):
+                os.fchmod(output.fileno(), os.stat(path).st_mode & 0o777)
+            vdf.binary_dump(shortcuts, output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def is_launcher_shortcut(shortcut, gameid, launcher_path, module_args):
+    """Match the launch target and exact game ID, never a title alone."""
+    if not isinstance(shortcut, dict) or not isinstance(gameid, str):
+        return False
+    try:
+        exe = shlex.split(shortcut.get("Exe", ""))
+        options = shlex.split(shortcut.get("LaunchOptions", ""))
+        module = shlex.split(module_args)
+    except (TypeError, ValueError):
+        return False
+    args = exe + options
+    has_game = any(value == "--game" and index + 1 < len(args) and args[index + 1] == gameid
+                   for index, value in enumerate(args))
+    flatpak = "io.github.faugus.faugus-launcher" in args and "--command=/app/bin/faugus-launcher" in args
+    native = bool(launcher_path) and launcher_path in args and (not module or all(part in args for part in module))
+    return has_game and (flatpak or native)
 
 
 def _check_command(cmd):

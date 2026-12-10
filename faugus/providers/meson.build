@@ -12,5 +12,6 @@ py.install_sources(
   'preview.py',
   'registry.py',
   'steam.py',
+  'steam_appinfo.py',
   subdir: 'faugus/providers',
 )

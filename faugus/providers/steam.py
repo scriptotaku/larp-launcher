@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
 from .base import ImportedGame
+from .steam_appinfo import read_local_app_types
 
 
 _PAIR = re.compile(r'^\s*"([^"]+)"\s+"([^"]*)"')
@@ -93,4 +94,7 @@ class SteamProvider:
                         "install_directory": str(install_dir),
                     },
                 ))
+        types = read_local_app_types(self._roots(), (game.source_id for game in games))
+        games = [replace(game, metadata={**game.metadata, "app_type": types[game.source_id]})
+                 if game.source_id in types else game for game in games]
         return sorted(games, key=lambda game: game.title.casefold())

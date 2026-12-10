@@ -46,7 +46,7 @@ class LibraryExchangeTests(unittest.TestCase):
         merged, added = merge_game_definition([current], imported)
         self.assertFalse(added)
         self.assertEqual(len(merged), 1)
-        self.assertEqual(merged[0]["runner"], "Proton-GE Latest")
+        self.assertEqual(merged[0]["runner"], "GE-Proton")
         self.assertEqual(merged[0]["notes"], "My local note")
         self.assertEqual(merged[0]["playtime"], 1200)
 
@@ -92,6 +92,24 @@ class LibraryExchangeTests(unittest.TestCase):
                     target.writestr(item, payload)
             with self.assertRaises(ValueError):
                 read_capsule(tampered)
+
+    def test_capsule_rejects_unlisted_definition_and_preserves_old_file_on_failure(self):
+        import json
+        import zipfile
+        from unittest.mock import patch
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "profile.zip"
+            path.write_bytes(b"existing")
+            with patch("faugus.capsules.zipfile.ZipFile", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    create_capsule(path, self.game)
+            self.assertEqual(path.read_bytes(), b"existing")
+            self.assertFalse(list(Path(directory).glob(".larp-capsule-*")))
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("manifest.json", json.dumps({"format": "faugus-game-capsule", "version": 1, "files": []}))
+                archive.writestr("game-definition.json", dumps_game_definition(self.game))
+            with self.assertRaisesRegex(ValueError, "not covered"):
+                read_capsule(path)
 
 
 if __name__ == "__main__":

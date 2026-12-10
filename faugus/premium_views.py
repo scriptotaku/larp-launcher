@@ -205,7 +205,7 @@ class GameDetails(Gtk.Box):
         self.source_row = source_row
         self.fetch_button = button("Refresh game information" if data else "Find game information", lambda *_: self.fetch(), "view-refresh-symbolic")
         source_row.append(self.fetch_button)
-        self.fetch_status = label(("Game information saved. Artwork unavailable; refresh to retry." if data.get("artwork_error") else "Information and artwork from Steam") if data else "", "preferences-description", True)
+        self.fetch_status = label(("Game information saved. Artwork unavailable; refresh to retry." if data.get("artwork_error") else "Information and artwork from Steam") if data else "Search sends this game's title to Steam.", "preferences-description", True)
         self.fetch_status.set_hexpand(True)
         source_row.append(self.fetch_status)
         if data.get("source_url"):

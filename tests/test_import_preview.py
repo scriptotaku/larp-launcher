@@ -107,6 +107,10 @@ class ImportPreviewTests(unittest.TestCase):
             "favorite": True,
             "tags": ["RPG"],
             "notes": "Keep this",
+            "runner": "Custom Proton", "prefix": "/custom/prefix",
+            "path": "/custom/game.exe", "game_arguments": "--custom",
+            "launch_arguments": "CUSTOM=1", "cover": "/custom/cover.png",
+            "icon": "/custom/icon.png", "install_directory": "/custom/install",
         })
         refreshed = ImportedGame("heroic", "legendary:a", "New", executable="/new.exe")
         candidate = ImportCandidate(refreshed, ImportStatus.UPDATE_AVAILABLE, selected=True)
@@ -115,10 +119,13 @@ class ImportPreviewTests(unittest.TestCase):
 
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]["gameid"], "stable-id")
-        self.assertEqual(merged[0]["title"], "New")
+        self.assertEqual(merged[0]["title"], "Old")
+        self.assertEqual(merged[0]["source_title"], "New")
         self.assertEqual(merged[0]["playtime"], 123)
         self.assertTrue(merged[0]["favorite"])
         self.assertEqual(merged[0]["notes"], "Keep this")
+        for field in ("runner", "prefix", "path", "game_arguments", "launch_arguments", "cover", "icon", "install_directory"):
+            self.assertEqual(merged[0][field], existing[0][field])
 
     def test_external_launcher_uses_safe_wrapper(self):
         with TemporaryDirectory() as directory:

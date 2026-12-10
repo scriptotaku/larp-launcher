@@ -66,6 +66,24 @@ class GameCatalogTests(unittest.TestCase):
                 self.catalog.fetch(self.game, '1091500')
         self.assertEqual(self.catalog.title(self.game), 'Previous match')
 
+    def test_refresh_preserves_damaged_catalog_and_other_instance_entries(self):
+        other = GameCatalog(self.temp.name)
+        other_game = SimpleNamespace(gameid="other", title="Other", runner="Linux-Native", path="")
+        def response(app_id, name):
+            result = Mock()
+            result.json.return_value = {app_id: {"success": True, "data": {"name": name, "type": "game", "screenshots": []}}}
+            return result
+        with patch.object(self.catalog, "_request", return_value=response("1", "First")):
+            self.catalog.fetch(self.game, "1")
+        with patch.object(other, "_request", return_value=response("2", "Other")):
+            other.fetch(other_game, "2")
+        self.assertEqual(set(GameCatalog(self.temp.name).entries), {self.game.gameid, "other"})
+        self.catalog.path.write_text("{damaged")
+        with patch.object(self.catalog, "_request", return_value=response("1", "First")):
+            with self.assertRaisesRegex(CatalogError, "preserved"):
+                self.catalog.fetch(self.game, "1")
+        self.assertEqual(self.catalog.path.read_text(), "{damaged")
+
     def test_untrusted_artwork_source_is_rejected(self):
         with self.assertRaises(CatalogError):
             self.catalog._download_art('https://example.com/game.jpg', '1091500')

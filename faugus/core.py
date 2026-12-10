@@ -1,4 +1,5 @@
 import functools
+import fcntl
 import json
 import os
 import re
@@ -6,6 +7,7 @@ import shlex
 import signal
 import subprocess
 import tempfile
+from contextlib import contextmanager, ExitStack
 import urllib.parse
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -35,15 +37,19 @@ def game_wm_class(game):
 
 
 def stop_request_path(gameid):
+    if (not isinstance(gameid, str) or not gameid or gameid in (".", "..")
+            or "/" in gameid or "\\" in gameid or "\x00" in gameid or len(gameid.encode()) > 200):
+        raise ValueError("Invalid game ID for stop request")
     return os.path.join(FAUGUS_LAUNCHER_STATE_DIR, f"stop-{gameid}")
 
 
-def kill_by_faugusid(gameid):
+def kill_by_faugusid(gameid, retain_pidfds=False):
     if not gameid:
-        return
+        return []
 
     marker = f"FAUGUSID={gameid}".encode()
     own_pid = os.getpid()
+    pidfds = []
 
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit() or int(entry.name) == own_pid:
@@ -54,10 +60,40 @@ def kill_by_faugusid(gameid):
         except OSError:
             continue
         if marker in environ.split(b"\0"):
+            pidfd = None
             try:
-                os.kill(int(entry.name), signal.SIGKILL)
+                pid = int(entry.name)
+                if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+                    pidfd = os.pidfd_open(pid)
+                    # Recheck the marker after acquiring a PID-stable handle.
+                    with open(f"/proc/{pid}/environ", "rb") as f:
+                        if marker not in f.read().split(b"\0"):
+                            os.close(pidfd)
+                            continue
+                    signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+                    if retain_pidfds:
+                        pidfds.append(pidfd)
+                        pidfd = None
+                else:
+                    os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
+            finally:
+                if pidfd is not None:
+                    os.close(pidfd)
+    return pidfds
+
+
+def force_terminate_pidfds(pidfds):
+    """Escalate only the exact processes signalled earlier, never reused PIDs."""
+    for pidfd in pidfds:
+        try:
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        except OSError:
+            pass
+        finally:
+            os.close(pidfd)
+    return False
 
 
 def ensure_parent_dir(path):
@@ -85,13 +121,68 @@ def atomic_write(filepath, write_func):
 def load_json_file(filepath, default=None):
     try:
         with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+            data = json.load(f)
+        if default is not None and not isinstance(data, type(default)):
+            raise ValueError(f"Unexpected data format in {filepath}")
+        return data
+    except FileNotFoundError:
         return default if default is not None else []
 
 
 def save_json_file(data, filepath, indent=4):
     atomic_write(filepath, lambda f: json.dump(data, f, indent=indent, ensure_ascii=False))
+
+
+class ConcurrentUpdateError(ValueError):
+    """A field changed elsewhere after this editor loaded its snapshot."""
+
+
+@contextmanager
+def lock_data_files(paths):
+    """Lock stable sidecars in sorted order to avoid cross-file deadlocks."""
+    with ExitStack() as stack:
+        for path in sorted({os.path.abspath(os.fspath(path)) for path in paths}):
+            ensure_parent_dir(path)
+            lock = stack.enter_context(open(path + ".lock", "a", encoding="utf-8"))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def update_json_file(filepath, default, update):
+    """Apply a read-modify-write under a stable, cross-process advisory lock.
+
+    All cooperating writers must use this function. A missing file is created;
+    malformed, unreadable or wrong-shaped data is never treated as empty.
+    """
+    with lock_data_files([filepath]):
+        try:
+            with open(filepath, "r", encoding="utf-8") as source:
+                data = json.load(source)
+        except FileNotFoundError:
+            data = default() if callable(default) else default.copy()
+        expected_type = default if isinstance(default, type) else type(default)
+        if not isinstance(data, expected_type):
+            raise ValueError(f"Unexpected data format in {filepath}: expected {expected_type.__name__}")
+        if os.path.abspath(os.fspath(filepath)) == os.path.abspath(os.fspath(GAMES_JSON)):
+            validate_library(data)
+        result = update(data)
+        if os.path.abspath(os.fspath(filepath)) == os.path.abspath(os.fspath(GAMES_JSON)):
+            validate_library(data)
+        if result is not False:
+            save_json_file(data, filepath)
+        return result
+
+
+def validate_library(data):
+    if not isinstance(data, list):
+        raise ValueError("The game library must be a list")
+    ids = set()
+    for game in data:
+        if not isinstance(game, dict) or not isinstance(game.get("gameid"), str) or not game["gameid"]:
+            raise ValueError("The game library contains an invalid game record")
+        if game["gameid"] in ids:
+            raise ValueError("The game library contains duplicate game IDs")
+        ids.add(game["gameid"])
 
 
 def build_lossless_env(lossless_enabled, lossless_multiplier, lossless_flow,
@@ -252,10 +343,13 @@ def fetch_steamgriddb_candidates(api_key, game_name, limit=12, game_id=None, ste
 def load_json_file_or_none(filepath):
     try:
         with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        if os.path.abspath(os.fspath(filepath)) == os.path.abspath(os.fspath(GAMES_JSON)):
+            validate_library(data)
+        return data
     except FileNotFoundError:
         return []
-    except (json.JSONDecodeError, OSError) as e:
+    except (ValueError, OSError) as e:
         print(f"{PRODUCT_NAME}: refusing to touch {filepath}, failed to read it ({e})")
         return None
 
@@ -272,57 +366,30 @@ def latest_installed_umu_proton():
 
 
 def update_games_json():
-    games = load_json_file_or_none(GAMES_JSON)
-    if not games:
-        return
-
-    changed = False
-
-    for game in games:
-        if game.get("runner") == "Proton-CachyOS":
-            game["runner"] = "Proton-CachyOS (System)"
-            changed = True
-
-        if game.get("runner") == "":
-            game["runner"] = latest_installed_umu_proton() or "Default"
-            changed = True
-
-        if game.get("disable_umu") and game.get("runtime") != "disable-runtime":
-            game["runtime"] = "disable-runtime"
-            changed = True
-
-        if "favorite" in game:
-            if game["favorite"] == True:
-                game["category"] = False
-
-            game.pop("favorite")
-            changed = True
-
-        game_id = game.get("gameid")
-
-        if game_id:
-            ico_path = os.path.join(ICONS_DIR, f"{game_id}.ico")
-            png_path = os.path.join(ICONS_DIR, f"{game_id}.png")
-
-            if os.path.exists(png_path):
-                new_icon_path = png_path
-            elif os.path.exists(ico_path):
-                new_icon_path = ico_path
-            else:
-                new_icon_path = png_path
-
-            if game.get("icon") != new_icon_path:
-                game["icon"] = new_icon_path
+    def migrate(games):
+        changed = False
+        for game in games:
+            if not isinstance(game, dict):
+                raise ValueError("Invalid game record")
+            if game.get("runner") == "Proton-CachyOS":
+                game["runner"] = "Proton-CachyOS (System)"
                 changed = True
-
-            if game.get("cover"):
-                new_cover_path = os.path.join(COVERS_DIR, f"{game_id}.png")
-                if game.get("cover") != new_cover_path:
-                    game["cover"] = new_cover_path
-                    changed = True
-
-    if changed:
-        save_json_file(games, GAMES_JSON)
+            if game.get("runner") == "":
+                game["runner"] = latest_installed_umu_proton() or "Default"
+                changed = True
+            if game.get("disable_umu") and game.get("runtime") != "disable-runtime":
+                game["runtime"] = "disable-runtime"
+                changed = True
+            game_id = game.get("gameid")
+            if game_id and not game.get("icon"):
+                for suffix in (".png", ".ico"):
+                    candidate = os.path.join(ICONS_DIR, f"{game_id}{suffix}")
+                    if os.path.isfile(candidate):
+                        game["icon"] = candidate
+                        changed = True
+                        break
+        return changed
+    update_json_file(GAMES_JSON, list, migrate)
 
 
 def version_key(v):

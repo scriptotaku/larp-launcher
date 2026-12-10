@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango
 
-from faugus.collections import Collection, collection_games, load_collections, save_collections
+from faugus.collections import Collection, collection_games, load_collections, update_collections
 from faugus.premium_views import button, label
 
 
@@ -228,16 +228,16 @@ class CollectionsPage(Gtk.Box):
             if query.get_text().strip():
                 parts.append(query.get_text().strip())
             try:
-                existing = self._read()
-                if any(c.name.casefold() == raw_name.casefold() and (not collection or c.name.casefold() != collection.name.casefold()) for c in existing):
-                    status.set_text("A collection with this name already exists.")
-                    return
-                if collection:
-                    existing = [c for c in existing if c.name.casefold() != collection.name.casefold()]
                 result = Collection(raw_name, " ".join(part for part in parts if part))
-                save_collections(self.path, [*existing, result])
-            except (OSError, ValueError, json.JSONDecodeError):
-                status.set_text("Could not save the collection. Check that the saved file is accessible.")
+                def change(existing):
+                    if any(c.name.casefold() == raw_name.casefold() and (not collection or c.name.casefold() != collection.name.casefold()) for c in existing):
+                        raise ValueError("A collection with this name already exists.")
+                    if collection:
+                        existing = [c for c in existing if c.name.casefold() != collection.name.casefold()]
+                    return [*existing, result]
+                update_collections(self.path, change)
+            except (OSError, ValueError, json.JSONDecodeError) as error:
+                status.set_text(str(error) if isinstance(error, ValueError) else "Could not save the collection. Check that the saved file is accessible.")
                 return
             self.show_index("Collection saved.")
         self.save_button = button("Save collection", save, primary=True)
@@ -256,8 +256,7 @@ class CollectionsPage(Gtk.Box):
             if result != Gtk.ResponseType.ACCEPT:
                 return
             try:
-                collections = self._read()
-                save_collections(self.path, [c for c in collections if c.name.casefold() != collection.name.casefold()])
+                update_collections(self.path, lambda collections: [c for c in collections if c.name.casefold() != collection.name.casefold()])
             except (OSError, ValueError, json.JSONDecodeError):
                 self.show_index("The collection could not be removed.")
                 return

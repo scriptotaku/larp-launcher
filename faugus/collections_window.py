@@ -6,7 +6,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from faugus.collections import Collection, load_collections, save_collections, upsert_collection
+from faugus.collections import Collection, load_collections, update_collections, upsert_collection
 from faugus.window_utils import utility_header
 
 
@@ -93,8 +93,7 @@ class CollectionsWindow(Gtk.Window):
         name = self.name_entry.get_text().strip()
         query = self.query_entry.get_text().strip()
         try:
-            self.collections = upsert_collection(self.collections, name, query)
-            self.collections = save_collections(self.path, self.collections)
+            self.collections = update_collections(self.path, lambda current: upsert_collection(current, name, query))
         except (OSError, ValueError) as error:
             self.status.set_text(f"Could not save collection: {error}")
             return
@@ -105,10 +104,9 @@ class CollectionsWindow(Gtk.Window):
         if self.on_changed:
             self.on_changed(self.collections)
     def _remove_collection(self, _button, name):
-        self.collections = [item for item in self.collections if item.name.casefold() != name.casefold()]
         try:
-            self.collections = save_collections(self.path, self.collections)
-        except OSError as error:
+            self.collections = update_collections(self.path, lambda current: [item for item in current if item.name.casefold() != name.casefold()])
+        except (OSError, ValueError) as error:
             self.status.set_text(f"Could not remove collection: {error}")
             return
         self.status.set_text("Collection removed.")

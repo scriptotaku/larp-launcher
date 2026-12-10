@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import unicodedata
+from faugus.core import update_json_file
 from urllib.parse import urlparse
 
 import requests
@@ -131,11 +132,13 @@ class GameCatalog:
             "artwork": artwork, "artwork_error": artwork_error, "fetched_at": time.time(),
         }
         with self.lock:
-            self.entries[str(game.gameid)] = entry
-            self.root.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.entries, ensure_ascii=False, indent=2))
-            os.replace(tmp, self.path)
+            def merge(entries):
+                entries[str(game.gameid)] = entry
+                return entries.copy()
+            try:
+                self.entries = update_json_file(self.path, dict, merge)
+            except (OSError, ValueError) as error:
+                raise CatalogError("The saved catalog could not be updated; the existing file was preserved.") from error
         return entry
 
     def _download_art(self, url, app_id):
